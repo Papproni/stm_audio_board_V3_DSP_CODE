@@ -1,6 +1,7 @@
 /*THIS FILE IS GENERATED! DO NOT MODIFY!
 Generated on: 2024.11.29. */
 
+#include <math.h>
 #include "SAB_overdrive.h"
 
 void SAB_overdrive_delete( SAB_overdrive_tst* self){
@@ -58,6 +59,30 @@ static float sab_sag_process(SAB_overdrive_tst *fx, float x)
     float sag = 1.0f / (1.0f + 0.65f * fx->env);
 
     return x * sag;
+}
+
+static float aa_tl072(float input, const void *context)
+{
+    const float gain = *(const float*)context;
+    return sab_tl072_stage(input, gain);
+}
+
+static float aa_red_led(float input, const void *context)
+{
+    (void)context;
+    return sab_red_led_clip(input);
+}
+
+static float aa_dual_red_led(float input, const void *context)
+{
+    (void)context;
+    return sab_dual_red_led_clip(input);
+}
+
+static float aa_final_limiter(float input, const void *context)
+{
+    (void)context;
+    return tanhf(input);
 }
 
 void sab_beod_update(SAB_overdrive_tst *fx)
@@ -152,16 +177,9 @@ void SAB_overdrive_init( SAB_overdrive_tst* self){
     SAB_biquad_set_lpf(&self->cab_lpf, 48000, 6200.0f, 0.707f);
     SAB_biquad_set_peak(&self->fizz_notch, 48000, 4200.0f, 2.5f, -5.0f);
     SAB_biquad_set_lpf(&self->input_lpf_16k, 48000, 16000.0f, 0.707f);
+    for (unsigned i = 0; i < 6U; ++i)
+        SAB_aa_stage_init(&self->nonlinear_aa[i], 48000.0f, 18000.0f);
 };
-
-static float32_t limit(float32_t in, float32_t min, float32_t max){
-	if (in>max){
-		in = max;
-	}else if(in<-min){
-		in = -min;
-	}
-	return in;
-}
 
 
 // Process Function for SAB_overdrive_tst
@@ -204,8 +222,8 @@ float32_t SAB_overdrive_process( SAB_overdrive_tst* self, float x){
     float drive2 = 1.5f + self->gain * 12.0f;
 
     // // TL072 gain stage 1 + red LED clip
-    x = sab_tl072_stage(x, drive1);
-    x = sab_red_led_clip(x);
+    x = SAB_aa_stage_process(&self->nonlinear_aa[0], x, aa_tl072, &drive1);
+    x = SAB_aa_stage_process(&self->nonlinear_aa[1], x, aa_red_led, NULL);
     x = SAB_biquad_process(&self->stage1_lpf, x);
 
     // // interstage shaping
@@ -217,8 +235,10 @@ float32_t SAB_overdrive_process( SAB_overdrive_tst* self, float x){
     // x = sab_red_led_clip(x);
 
 
-    x = -sab_tl072_stage(x, 4.0f);
-    x = sab_dual_red_led_clip(x);
+    const float stage3_gain = 4.0f;
+    x = -SAB_aa_stage_process(&self->nonlinear_aa[2], x, aa_tl072,
+                              &stage3_gain);
+    x = SAB_aa_stage_process(&self->nonlinear_aa[3], x, aa_dual_red_led, NULL);
     x = SAB_biquad_process(&self->stage2_lpf, x);
     // x = -sab_tl072_stage(x, 1.0f);
 
@@ -230,7 +250,7 @@ float32_t SAB_overdrive_process( SAB_overdrive_tst* self, float x){
     x = SAB_biquad_process(&self->mid, x);
 
     x = SAB_biquad_process(&self->presence, x);
-    x = sab_red_led_clip(x);
+    x = SAB_aa_stage_process(&self->nonlinear_aa[4], x, aa_red_led, NULL);
     x = SAB_biquad_process(&self->treble, x);
     x = SAB_biquad_process(&self->bass, x);
 
@@ -243,7 +263,7 @@ float32_t SAB_overdrive_process( SAB_overdrive_tst* self, float x){
     x *= self->volume * 1.8f;
 
     // // final safety limiter
-    x = tanhf(x);
+    x = SAB_aa_stage_process(&self->nonlinear_aa[5], x, aa_final_limiter, NULL);
 
     return x*563647235.0;
 };

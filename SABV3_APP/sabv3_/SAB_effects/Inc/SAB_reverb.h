@@ -16,6 +16,7 @@ Generated on: 2024.11.28. */
 #define l_AP0 480*reverb_scale
 #define l_AP1 161*reverb_scale
 #define l_AP2 46*reverb_scale
+#define REVERB_SHIMMER_BUFFER_SIZE 1024U
 
 
 
@@ -43,6 +44,11 @@ typedef struct {
 
     float32_t wet_f32;
     float32_t time_f32;
+    float32_t shimmer_amount_f32;
+    float32_t shimmer_last_wet_f32;
+    float32_t shimmer_phase_f32;
+    uint16_t shimmer_write_u16;
+    float32_t shimmer_buffer_f32[REVERB_SHIMMER_BUFFER_SIZE];
 
     //define pointer limits = delay time
     int cf0_lim, cf1_lim, cf2_lim, cf3_lim, ap0_lim, ap1_lim, ap2_lim;

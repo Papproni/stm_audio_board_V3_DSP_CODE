@@ -7,11 +7,13 @@ Generated on: 2024.11.29. */
 #include "arm_math.h"
 
 #define MARK2C_FS 48000.0f
-#define MARK2C_PI 3.14159265358979323846f  /* First-order HPF/cathode LPF. */
+#define MARK2C_PI 3.14159265358979323846f
+#define MARK2C_INPUT_HPF_HZ 1.6f
+#define MARK2C_COUPLING_HZ 3.4f
 
 
 void SAB_mark2c_delete( SAB_mark2c_tst* self){
-    // TODO
+    (void)self;
 }
 
 static inline float32_t dB_to_linear(float32_t db)
@@ -42,17 +44,17 @@ static void mark2c_update_tonestack_coeffs(SAB_mark2c_tst* self)
     self->last_mid_raw_u8  = mid_raw;
     self->last_bass_raw_u8 = bass_raw;
 
-    // BASS: low shelf ~100 Hz
-    SAB_biquad_coeffs(&self->tonestack_coeffs_af32[0], SAB_BIQUAD_PEAK, MARK2C_FS,
-                        100.0f, 0.7f, self->bass_db_f32);
+    // Circuit-informed TMB approximation: bass shelf, mid contour, treble shelf.
+    SAB_biquad_coeffs(&self->tonestack_coeffs_af32[0], SAB_BIQUAD_LOWSHELF, MARK2C_FS,
+                        100.0f, 0.707f, self->bass_db_f32);
 
     // MID: peaking ~750 Hz
     SAB_biquad_coeffs(&self->tonestack_coeffs_af32[5], SAB_BIQUAD_PEAK, MARK2C_FS,
                         750.0f, 1.0f, self->mid_db_f32);
 
-    // TREB: high shelf ~3.5 kHz (approximated as peaking with wide Q)
-    SAB_biquad_coeffs(&self->tonestack_coeffs_af32[10], SAB_BIQUAD_PEAK, MARK2C_FS,
-                        3500.0f, 0.5f, self->treb_db_f32);
+    // Lead-mode Treble Shift is fixed on because this effect has no shift switch.
+    SAB_biquad_coeffs(&self->tonestack_coeffs_af32[10], SAB_BIQUAD_HIGHSHELF, MARK2C_FS,
+                        2800.0f, 0.707f, self->treb_db_f32);
 }
 
 // Update GEQ biquads if any slider changed
@@ -114,6 +116,17 @@ float32_t mark2c_hpf_process(SAB_mark2c_tst* self, float32_t x)
     return y;
 }
 
+static float32_t mark2c_coupling_process(SAB_mark2c_tst* self, float32_t x,
+                                          uint32_t stage)
+{
+    float32_t y = self->coupling_hpf_a_f32 *
+                  (self->coupling_hpf_y1_f32[stage] + x -
+                   self->coupling_hpf_x1_f32[stage]);
+    self->coupling_hpf_x1_f32[stage] = x;
+    self->coupling_hpf_y1_f32[stage] = y;
+    return y;
+}
+
 float32_t mark2c_tonestack_process(SAB_mark2c_tst* self, float32_t x)
 {
     // Update coefficients on knob change
@@ -124,40 +137,45 @@ float32_t mark2c_tonestack_process(SAB_mark2c_tst* self, float32_t x)
     return out;
 }
 
+static float32_t mark2c_tube_stage(SAB_mark2c_tst* self, float32_t x,
+                                    float32_t drive)
+{
+    // Biased triode-like transfer, centered so silence produces no DC.
+    return (tanhf(x * drive + 0.15f) - self->triode_bias_out_f32) *
+           self->triode_linear_scale_f32;
+}
+
 float32_t mark2c_softclip(SAB_mark2c_tst* self, float32_t x)
 {
-    (void)self; // not used yet, but kept for future tweaks
-
-    // Soft symmetric saturation
-    // You can tweak "drive" here if you want later
-    // return fast_tanh_f32(x);
-
-     // Increase drive into saturation
-    
-    // Add makeup gain to compensate
-    return 1.4 *  tanhf(x * 2.5f);
+    return mark2c_tube_stage(self, x, 2.5f);
 }
 
 #define NORM_ADC_VAL 563647235.0f // Measured max abs value from 24-bit ADC (2^23 = 8388608)
 #define ADC_24_NORM   (1.0f / NORM_ADC_VAL)  // 1 / 2^23
 float32_t mark2c_asym_clip(SAB_mark2c_tst* self, float32_t x)
 {
-    // Lead drive controls total gain into the stage
-    float32_t z = x * self->lead_drive_f32;
+    return mark2c_tube_stage(self, x * self->lead_drive_f32, 1.8f);
+}
 
-    // Tube-like asymmetry: small bias shift
-    const float32_t bias = 0.1f;      // small: avoids DC
-    const float32_t asym = 0.2f;      // asymmetry strength
+typedef struct {
+    SAB_mark2c_tst *self;
+    float input_gain;
+    float drive;
+} mark2c_aa_context_t;
 
-    // Apply bias asymmetrically and soft saturation
-    float32_t up = tanhf((z + bias) * (1.0f + asym));
-    float32_t dn = tanhf((z - bias) * (1.0f - asym));
+static float mark2c_aa_tube(float input, const void *context)
+{
+    const mark2c_aa_context_t *stage = (const mark2c_aa_context_t*)context;
+    return mark2c_tube_stage(stage->self, input * stage->input_gain,
+                             stage->drive);
+}
 
-    // Blend smoothly, NEVER hard branch
-    float32_t blend = 0.5f * (1.0f + (z * 2.0f));  // smooth transition
-    blend = fminf(fmaxf(blend, 0.0f), 1.0f);
-
-    return up * blend + dn * (1.0f - blend);
+static float mark2c_oversampled_tube(SAB_mark2c_tst *self, unsigned slot,
+                                     float input, float input_gain, float drive)
+{
+    const mark2c_aa_context_t context = {self, input_gain, drive};
+    return SAB_aa_stage_process(&self->nonlinear_aa[slot], input,
+                                mark2c_aa_tube, &context);
 }
 float32_t mark2c_cathode_soften(SAB_mark2c_tst* self, float32_t x)
 {
@@ -168,7 +186,7 @@ float32_t mark2c_cathode_soften(SAB_mark2c_tst* self, float32_t x)
     self->cf_y1_f32 = y_lp;
 
     // Mix dry and low-passed for "softening"
-    return 0.6f * x + 0.4f * y_lp;
+    return y_lp;
 }
 
 float32_t mark2c_geq_process(SAB_mark2c_tst* self, float32_t x)
@@ -250,26 +268,33 @@ void SAB_mark2c_init( SAB_mark2c_tst* self){
 	// PARAMS:
     // PAGE1
     
-    add_parameter(&self->intercom_parameters_aun[0],  "BASS", PARAM_TYPE_POT, 69);   // Bass
-    add_parameter(&self->intercom_parameters_aun[1],  "MIDL", PARAM_TYPE_POT, 69);   // Middle
-    add_parameter(&self->intercom_parameters_aun[2],  "TREB", PARAM_TYPE_POT, 69);   // Treble
-    add_parameter(&self->intercom_parameters_aun[3],  "PRE", PARAM_TYPE_POT, 69);   // Input gain
-    add_parameter(&self->intercom_parameters_aun[4],  "LDRV", PARAM_TYPE_POT, 69);   // Lead Drive
-    add_parameter(&self->intercom_parameters_aun[5], "MAST", PARAM_TYPE_POT, 69);   // Master Volume
+    add_parameter(&self->intercom_parameters_aun[0],  "BASS", PARAM_TYPE_POT, 0);    // Bass
+    add_parameter(&self->intercom_parameters_aun[1],  "MIDL", PARAM_TYPE_POT, 128);  // Middle
+    add_parameter(&self->intercom_parameters_aun[2],  "TREB", PARAM_TYPE_POT, 204);  // Treble
+    add_parameter(&self->intercom_parameters_aun[3],  "PRE", PARAM_TYPE_POT, 128);   // Volume 1
+    add_parameter(&self->intercom_parameters_aun[4],  "LDRV", PARAM_TYPE_POT, 255);  // Lead Drive
+    add_parameter(&self->intercom_parameters_aun[5], "MAST", PARAM_TYPE_POT, 77);    // Lead Master
     // PAGE2
-    add_parameter(&self->intercom_parameters_aun[6],  "80",  PARAM_TYPE_POT, 69);   // GEQ 80 Hz
-    add_parameter(&self->intercom_parameters_aun[7],  "240", PARAM_TYPE_POT, 69);   // GEQ 240 Hz
-    add_parameter(&self->intercom_parameters_aun[8],  "750", PARAM_TYPE_POT, 69);   // GEQ 750 Hz
-    add_parameter(&self->intercom_parameters_aun[9],  "2k2",  PARAM_TYPE_POT, 69);   // GEQ 2200 Hz
-    add_parameter(&self->intercom_parameters_aun[10],  "6k6",  PARAM_TYPE_POT, 69);   // GEQ 6600 Hz
-    add_parameter(&self->intercom_parameters_aun[11], "PRES", PARAM_TYPE_POT, 69);   // Presence
+    add_parameter(&self->intercom_parameters_aun[6],  "80",  PARAM_TYPE_POT, 128);  // GEQ 80 Hz
+    add_parameter(&self->intercom_parameters_aun[7],  "240", PARAM_TYPE_POT, 128);  // GEQ 240 Hz
+    add_parameter(&self->intercom_parameters_aun[8],  "750", PARAM_TYPE_POT, 128);  // GEQ 750 Hz
+    add_parameter(&self->intercom_parameters_aun[9],  "2k2",  PARAM_TYPE_POT, 128); // GEQ 2200 Hz
+    add_parameter(&self->intercom_parameters_aun[10],  "6k6", PARAM_TYPE_POT, 128); // GEQ 6600 Hz
+    add_parameter(&self->intercom_parameters_aun[11], "PRES", PARAM_TYPE_POT, 179); // Presence
     
 
-     // ----- HPF at ~90 Hz -----
-    float32_t fc_hp = 90.0f;
+    // Approximate the low input/coupling corner; do not remove guitar fundamentals.
+    float32_t fc_hp = MARK2C_INPUT_HPF_HZ;
     self->hpf_a_f32 = expf(-2.0f * MARK2C_PI * fc_hp / MARK2C_FS);
     self->hpf_x1_f32 = 0.0f;
     self->hpf_y1_f32 = 0.0f;
+    memset(self->coupling_hpf_x1_f32, 0, sizeof(self->coupling_hpf_x1_f32));
+    memset(self->coupling_hpf_y1_f32, 0, sizeof(self->coupling_hpf_y1_f32));
+    self->coupling_hpf_a_f32 = expf(-2.0f * MARK2C_PI * MARK2C_COUPLING_HZ / MARK2C_FS);
+    self->triode_bias_out_f32 = tanhf(0.15f);
+    self->triode_linear_scale_f32 = 1.0f /
+        (1.0f - self->triode_bias_out_f32 * self->triode_bias_out_f32);
+    self->presence_gain_f32 = 1.0f;
 
     // ----- Tone stack: 3-band -----
     memset(self->tonestack_state_af32, 0, sizeof(self->tonestack_state_af32));
@@ -299,7 +324,7 @@ void SAB_mark2c_init( SAB_mark2c_tst* self){
                                      (float32_t*)self->presence_state_af32);
     self->last_presence_raw_u8 = 255;
 
-    // ----- Cathode LPF (~6 kHz) -----
+    // Approximate the preamp's cumulative high-frequency roll-off (~6 kHz).
     float32_t fc_cf = 6000.0f;
     self->cf_a_f32  = expf(-2.0f * MARK2C_PI * fc_cf / MARK2C_FS);
     self->cf_y1_f32 = 0.0f;
@@ -308,6 +333,8 @@ void SAB_mark2c_init( SAB_mark2c_tst* self){
     self->comp_env_f32 = 0.0f;
     self->comp_threshold_f32 = 0.4f;
     self->comp_ratio_f32 = 4.0f;
+    for (unsigned i = 0; i < 5U; ++i)
+        SAB_aa_stage_init(&self->nonlinear_aa[i], MARK2C_FS, 18000.0f);
 
 };
 
@@ -319,8 +346,10 @@ float32_t SAB_mark2c_process( SAB_mark2c_tst* self, float input_f32){
     self->bass_db_f32      = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8, -12.0f, 12.0f);
     self->mid_db_f32       = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8, -12.0f, 12.0f);
     self->treb_db_f32      = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8, -12.0f, 12.0f);
-    self->gain_pre_f32     = conv_raw_to_param_value(self->intercom_parameters_aun[3].value_u8,  1.0f, 10.0f);
-    self->lead_drive_f32   = conv_raw_to_param_value(self->intercom_parameters_aun[4].value_u8,  1.0f, 12.0f);
+    float32_t pre_position = (float32_t)self->intercom_parameters_aun[3].value_u8 / 255.0f;
+    float32_t lead_position = (float32_t)self->intercom_parameters_aun[4].value_u8 / 255.0f;
+    self->gain_pre_f32     = pre_position * pre_position;
+    self->lead_drive_f32   = 8.0f * lead_position;
     self->master_f32       = conv_raw_to_param_value(self->intercom_parameters_aun[5].value_u8,  0.0f,   2.0f);
 
     self->geq_80_db_f32    = conv_raw_to_param_value(self->intercom_parameters_aun[6].value_u8,  -12.0f, 12.0f);
@@ -328,20 +357,41 @@ float32_t SAB_mark2c_process( SAB_mark2c_tst* self, float input_f32){
     self->geq_750_db_f32   = conv_raw_to_param_value(self->intercom_parameters_aun[8].value_u8,  -12.0f, 12.0f);
     self->geq_2200_db_f32  = conv_raw_to_param_value(self->intercom_parameters_aun[9].value_u8,  -12.0f, 12.0f);
     self->geq_6600_db_f32  = conv_raw_to_param_value(self->intercom_parameters_aun[10].value_u8, -12.0f, 12.0f);
-    self->presence_db_f32  = conv_raw_to_param_value(self->intercom_parameters_aun[11].value_u8, -12.0f, 12.0f);
+    float32_t presence_position =
+        (float32_t)self->intercom_parameters_aun[11].value_u8 * (10.0f / 255.0f);
+    if (presence_position <= 3.0f) {
+        self->presence_db_f32 = -6.0f + 2.0f * presence_position;
+        self->presence_gain_f32 = 0.5f + presence_position / 6.0f;
+    } else {
+        self->presence_db_f32 = (presence_position - 3.0f) * (6.0f / 7.0f);
+        self->presence_gain_f32 = 1.0f + (presence_position - 3.0f) * (0.25f / 7.0f);
+    }
     
 
-    float32_t x = input_f32* ADC_24_NORM; // Normalize 24-bit input to -1.0 to +1.0
+    float32_t x = isfinite(input_f32) ? input_f32 * ADC_24_NORM : 0.0f;
+    x = fminf(fmaxf(x, -3.81f), 3.81f);
     x = mark2c_hpf_process(self, x);
-    x = mark2c_tonestack_process(self, x);
-    x = mark2c_softclip(self, x * self->gain_pre_f32);
-    // x = mark2c_envelope_compress(self, x * self->gain_pre_f32);
-    x = mark2c_asym_clip(self, x);
+    x = mark2c_oversampled_tube(self, 0U, x, 1.0f, 2.5f); // V1A
+    x = mark2c_tonestack_process(self, x);         // TMB network approximation
+    x *= self->gain_pre_f32;                      // Volume 1
+    x = mark2c_oversampled_tube(self, 1U, x, 2.8f, 2.5f); // V1B
+    x = mark2c_coupling_process(self, x, 0);
+    x = mark2c_oversampled_tube(self, 2U, x, 1.5f, 2.5f); // recovery stage
+    x = mark2c_coupling_process(self, x, 1);
+    x = mark2c_oversampled_tube(self, 3U, x, self->lead_drive_f32,
+                                1.8f);              // Lead Drive / V3B
+    x = mark2c_coupling_process(self, x, 2);
+    x = mark2c_oversampled_tube(self, 4U, x, 2.0f, 2.5f); // V4A
     x = mark2c_cathode_soften(self, x);
     x = mark2c_geq_process(self, x);
     x = mark2c_presence_shelf(self, x);
+    x *= self->presence_gain_f32;
     x *= self->master_f32;
 
-    return x*NORM_ADC_VAL;
+    float32_t output_f32 = x * NORM_ADC_VAL;
+    /* The effect manager stores the final chain sample in int32_t. */
+    if (output_f32 > 2147483520.0f) output_f32 = 2147483520.0f;
+    if (output_f32 < -2147483648.0f) output_f32 = -2147483648.0f;
+    return output_f32;
 };
 

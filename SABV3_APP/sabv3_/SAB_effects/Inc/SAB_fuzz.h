@@ -5,6 +5,7 @@ Generated on: 2024.11.28. */
 #define SAB_FUZZ_H
 
 #include "sab_intercom.h"
+#include "SAB_biquad.h"
 #include "stdint.h"
 #define float32_t float
 
@@ -33,6 +34,7 @@ typedef struct {
         float32_t tone_f32;
         float32_t vol_f32;
         float32_t ths_f32;
+        SAB_aa_stage_t clipping_aa;
 } SAB_fuzz_tst;
 
 

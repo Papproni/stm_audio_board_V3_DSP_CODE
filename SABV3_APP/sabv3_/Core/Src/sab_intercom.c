@@ -6,6 +6,7 @@
  */
 
 #include "sab_intercom.h"
+#include "SAB_step_response.h"
 
 
 // ----------------------------------GETTERS-------------------------------------------------
@@ -140,6 +141,21 @@ static void set_current_fx_in_edit(struct sab_intercom_st *self, uint8_t fx_slot
 void sab_intercom_process_i2c_data(struct sab_intercom_st *self, uint8_t *buffer_pu8, uint8_t size_u8)
 {
 	memcpy((void*)self->get_reg_data_ptr(self), buffer_pu8, size_u8);
+	/* Both USB SET_PARAM and display I2C writes pass here. Enforce ImRe's
+	 * radio buttons even while the effect is OFF (no audio callback runs).
+	 * This helper only edits six bytes; no coefficient math in the IRQ. */
+    const unsigned fx=self->current_fx_in_edit;
+    if (self->register_addr_u8>=SAB_I2C_REG_FXPARAM1 &&
+        self->register_addr_u8<=SAB_I2C_REG_FXPARAM12 &&
+        fx<NUM_OF_LOOPS*NUM_OF_FX_SLOTS_IN_LOOP && self->fx_param_pun[fx]!=NULL) {
+        const unsigned loop=fx/NUM_OF_FX_SLOTS_IN_LOOP;
+        const unsigned slot=fx%NUM_OF_FX_SLOTS_IN_LOOP;
+        const char *name=slot==0 ? self->loop_data[loop].slot1.name :
+                         slot==1 ? self->loop_data[loop].slot2.name : self->loop_data[loop].slot3.name;
+        if (strncmp(name,"ImRe",sizeof(self->loop_data[loop].slot1.name))==0)
+            SAB_step_response_normalize_parameters(self->fx_param_pun[fx],
+                (int)(self->register_addr_u8-SAB_I2C_REG_FXPARAM1));
+    }
 	self->change_occured_flg = self->register_addr_u8;
 }
 
@@ -344,7 +360,14 @@ DEFINE_FX_DATA(
     {.name = "Fuzz",     	.color = { 255, 0, 0 } },
 	{.name = "Tremolo",     	.color = { 0, 255, 0 } },
 	{.name = "Pitcshft",    .color = { 255, 0, 0 } },
-    {.name = "Harmonizr",   .color = { 80, 180, 255 } }
+    {.name = "Harmonizr",   .color = { 80, 180, 255 } },
+    {.name = "Dumble",      .color = { 212, 175, 55 } },
+    {.name = "TS808",       .color = { 30, 190, 70 } },
+    {.name = "NoiseGate",   .color = { 100, 180, 220 } },
+    {.name = "JCM800",      .color = { 210, 170, 65 } },
+    {.name = "BE-OD",        .color = { 180, 38, 45 } },
+    {.name = "Violin",       .color = { 155, 100, 210 } },
+    {.name = "TriWave",      .color = { 80, 180, 255 } }
 );
 
 // ----------------------------------INIT-------------------------------------------------

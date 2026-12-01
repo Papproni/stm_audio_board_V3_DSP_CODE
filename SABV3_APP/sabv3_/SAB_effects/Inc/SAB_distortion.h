@@ -5,6 +5,7 @@ Generated on: 2024.11.28. */
 #define SAB_DISTORTION_H
 
 #include "sab_intercom.h"
+#include "SAB_biquad.h"
 #include "stdint.h"
 #define float32_t float
 
@@ -37,6 +38,7 @@ typedef struct {
         float32_t mid_f32;
         float32_t treble_f32;
         float32_t volume_f32;
+        SAB_aa_stage_t distortion_aa;
 } SAB_distortion_tst;
 
 

@@ -12,6 +12,14 @@ typedef struct {
     float z1, z2;
 } SAB_biquad_tst;
 
+/* Per-nonlinearity state for 2x linear-interpolation oversampling and a
+ * fourth-order reconstruction/anti-alias low-pass before decimation. */
+typedef struct {
+    float previous_input;
+    SAB_biquad_tst decimator[2];
+} SAB_aa_stage_t;
+typedef float (*SAB_aa_shaper_fn)(float input, const void *context);
+
 typedef enum {
     SAB_BIQUAD_LPF,
     SAB_BIQUAD_HPF,
@@ -28,6 +36,13 @@ typedef enum {
  */
 void SAB_biquad_coeffs(float out[5], SAB_biquad_type_ten type,
                        float fs, float fc, float q, float gain_db);
+
+/* Bilinear transform of (b[0]+b[1]*s+b[2]*s*s) /
+ * (a[0]+a[1]*s+a[2]*s*s), s=2*fs*(1-z^-1)/(1+z^-1).
+ * For finite, stable analog second-order prototypes and fs > 0.
+ * No prewarping. Preserves scalar filter state and uses subtract-feedback. */
+void SAB_biquad_set_analog(SAB_biquad_tst *f, float fs,
+                           const float b[3], const float a[3]);
 
 /* Compatibility entry point: original mixed-double 3.14 omega arithmetic.
  * Intended for the original LPF/HPF/BANDPASS/NOTCH generated filters.
@@ -53,6 +68,11 @@ void SAB_biquad_set_lowshelf(SAB_biquad_tst *f, float fs, float fc,
                               float gain_db);
 void SAB_biquad_set_highshelf(SAB_biquad_tst *f, float fs, float fc,
                                float gain_db);
+
+void SAB_aa_stage_init(SAB_aa_stage_t *stage, float base_sample_rate,
+                       float cutoff_hz);
+float SAB_aa_stage_process(SAB_aa_stage_t *stage, float input,
+                          SAB_aa_shaper_fn shaper, const void *context);
 
 static inline float SAB_biquad_process(SAB_biquad_tst *f, float x)
 {

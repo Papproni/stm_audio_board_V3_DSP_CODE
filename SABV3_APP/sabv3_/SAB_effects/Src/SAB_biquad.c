@@ -80,6 +80,19 @@ void SAB_biquad_coeffs(float out[5], SAB_biquad_type_ten type,
     coeffs_at_omega(out, type, 2.0f * pi * fc / fs, q, gain_db);
 }
 
+void SAB_biquad_set_analog(SAB_biquad_tst *f, float fs,
+                           const float b[3], const float a[3])
+{
+    const float c = 2.0f * fs;
+    const float c2 = c * c;
+    const float norm = a[0] + a[1] * c + a[2] * c2;
+    f->b0 = (b[0] + b[1] * c + b[2] * c2) / norm;
+    f->b1 = (2.0f * b[0] - 2.0f * b[2] * c2) / norm;
+    f->b2 = (b[0] - b[1] * c + b[2] * c2) / norm;
+    f->a1 = (2.0f * a[0] - 2.0f * a[2] * c2) / norm;
+    f->a2 = (a[0] - a[1] * c + a[2] * c2) / norm;
+}
+
 void SAB_biquad_coeffs_legacy(float out[5], SAB_biquad_type_ten type,
                               float fs, float fc, float q)
 {
@@ -137,6 +150,37 @@ void SAB_biquad_set_lowshelf(SAB_biquad_tst *f, float fs, float fc, float gain_d
 void SAB_biquad_set_highshelf(SAB_biquad_tst *f, float fs, float fc, float gain_db)
 {
     set_scalar(f, SAB_BIQUAD_HIGHSHELF, fs, fc, 0.7071f, gain_db);
+}
+
+void SAB_aa_stage_init(SAB_aa_stage_t *stage, float base_sample_rate,
+                       float cutoff_hz)
+{
+    static const float q[2] = {0.5411961f, 1.3065630f};
+    stage->previous_input = 0.0f;
+    for (unsigned i = 0; i < 2U; ++i) {
+        stage->decimator[i].z1 = 0.0f;
+        stage->decimator[i].z2 = 0.0f;
+        SAB_biquad_set_lpf(&stage->decimator[i], 2.0f * base_sample_rate,
+                           cutoff_hz, q[i]);
+    }
+}
+
+float SAB_aa_stage_process(SAB_aa_stage_t *stage, float input,
+                           SAB_aa_shaper_fn shaper, const void *context)
+{
+    if (!isfinite(input)) input = 0.0f;
+    const float midpoint = 0.5f * (stage->previous_input + input);
+    float output = shaper(midpoint, context);
+    if (!isfinite(output)) output = 0.0f;
+    output = SAB_biquad_process(&stage->decimator[0], output);
+    output = SAB_biquad_process(&stage->decimator[1], output);
+
+    output = shaper(input, context);
+    if (!isfinite(output)) output = 0.0f;
+    output = SAB_biquad_process(&stage->decimator[0], output);
+    output = SAB_biquad_process(&stage->decimator[1], output);
+    stage->previous_input = input;
+    return output;
 }
 
 /* Historical tables: retained verbatim, including the pitch LPF's polarity. */

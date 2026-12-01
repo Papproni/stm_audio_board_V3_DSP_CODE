@@ -34,6 +34,13 @@ Generated on: 2024.11.28. */
 #include "SAB_mark2c.h"
 #include "SAB_step_response.h"
 #include "SAB_harmonizer.h"
+#include "SAB_dumble.h"
+#include "SAB_ts808.h"
+#include "SAB_noisegate.h"
+#include "SAB_jcm800.h"
+#include "SAB_be_od.h"
+#include "SAB_violin.h"
+#include "SAB_triangle.h"
 #include "stdint.h"
 #include "arm_math.h"
 
@@ -65,7 +72,14 @@ typedef enum {
     BANDPASS,
     MARK2C,
     IMRE,
-    HARMONIZER
+    HARMONIZER,
+    DUMBLE,
+    TS808,
+    NOISEGATE,
+    JCM800,
+    BE_OD,
+    VIOLIN,
+    TRIANGLE
 } EffectType;
 
 volatile typedef struct{

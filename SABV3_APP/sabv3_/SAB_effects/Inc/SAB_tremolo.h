@@ -26,8 +26,14 @@ typedef struct {
     float32_t depth_f32;
     uint8_t signal_type_u8;
     float32_t vol_f32;
-
-    float32_t triag_prev_f32;
+    uint8_t sync_mode_u8;
+    uint8_t invert_mode_u8;
+    uint8_t envelope_mode_u8;
+    float32_t bpm_f32;
+    uint8_t division_u8;
+    float32_t env_follower_f32;
+    float32_t env_rate_amount_f32;
+    float32_t env_depth_amount_f32;
 } SAB_tremolo_tst;
 
 

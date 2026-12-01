@@ -1,0 +1,73 @@
+# CubeIDE includes this user-owned fragment after generated subdirectory lists.
+# Support command-line builds before CubeIDE regenerates its source/object lists.
+# After regeneration, SAB_biquad.o is already in OBJS/objects.list: don't link twice.
+ifeq ($(filter ./SAB_effects/Src/SAB_biquad.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_biquad.o
+USER_OBJS += ./SAB_effects/Src/SAB_biquad.o
+C_DEPS += ./SAB_effects/Src/SAB_biquad.d
+endif
+-include ./SAB_effects/Src/SAB_biquad.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_harmonizer.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_harmonizer.o
+USER_OBJS += ./SAB_effects/Src/SAB_harmonizer.o
+C_DEPS += ./SAB_effects/Src/SAB_harmonizer.d
+endif
+-include ./SAB_effects/Src/SAB_harmonizer.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_harmonizer_dsp.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_harmonizer_dsp.o
+USER_OBJS += ./SAB_effects/Src/SAB_harmonizer_dsp.o
+C_DEPS += ./SAB_effects/Src/SAB_harmonizer_dsp.d
+endif
+-include ./SAB_effects/Src/SAB_harmonizer_dsp.d
+
+# New amp: keep the fallback object out once CubeIDE adds it to OBJS.
+ifeq ($(filter ./SAB_effects/Src/SAB_dumble.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_dumble.o
+USER_OBJS += ./SAB_effects/Src/SAB_dumble.o
+C_DEPS += ./SAB_effects/Src/SAB_dumble.d
+endif
+-include ./SAB_effects/Src/SAB_dumble.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_ts808.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_ts808.o
+USER_OBJS += ./SAB_effects/Src/SAB_ts808.o
+C_DEPS += ./SAB_effects/Src/SAB_ts808.d
+endif
+-include ./SAB_effects/Src/SAB_ts808.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_noisegate.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_noisegate.o
+USER_OBJS += ./SAB_effects/Src/SAB_noisegate.o
+C_DEPS += ./SAB_effects/Src/SAB_noisegate.d
+endif
+-include ./SAB_effects/Src/SAB_noisegate.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_jcm800.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_jcm800.o
+USER_OBJS += ./SAB_effects/Src/SAB_jcm800.o
+C_DEPS += ./SAB_effects/Src/SAB_jcm800.d
+endif
+-include ./SAB_effects/Src/SAB_jcm800.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_be_od.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_be_od.o
+USER_OBJS += ./SAB_effects/Src/SAB_be_od.o
+C_DEPS += ./SAB_effects/Src/SAB_be_od.d
+endif
+-include ./SAB_effects/Src/SAB_be_od.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_violin.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_violin.o
+USER_OBJS += ./SAB_effects/Src/SAB_violin.o
+C_DEPS += ./SAB_effects/Src/SAB_violin.d
+endif
+-include ./SAB_effects/Src/SAB_violin.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_triangle.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_triangle.o
+USER_OBJS += ./SAB_effects/Src/SAB_triangle.o
+C_DEPS += ./SAB_effects/Src/SAB_triangle.d
+endif
+-include ./SAB_effects/Src/SAB_triangle.d

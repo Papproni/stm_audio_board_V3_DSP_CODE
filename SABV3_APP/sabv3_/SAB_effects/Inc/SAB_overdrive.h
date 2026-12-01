@@ -53,6 +53,7 @@ typedef struct {
     SAB_biquad_tst cab_hpf;
     SAB_biquad_tst cab_lpf;
     SAB_biquad_tst fizz_notch;
+    SAB_aa_stage_t nonlinear_aa[6];
 
     float env;
     float fs;

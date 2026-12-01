@@ -5,6 +5,7 @@ Generated on: 2024.11.28. */
 #define SAB_MARK2C_H
 
 #include "sab_intercom.h"
+#include "SAB_biquad.h"
 #include "stdint.h"
 #define float32_t float
 
@@ -44,11 +45,18 @@ typedef struct {
     float32_t master_f32     ;
 
     // -----------------
-    // 1) INPUT HPF (~90 Hz)
+    // 1) Input/DC coupling high-pass (~1.6 Hz)
     // -----------------
     float32_t hpf_a_f32;
     float32_t hpf_x1_f32;
     float32_t hpf_y1_f32;
+    float32_t coupling_hpf_x1_f32[3];
+    float32_t coupling_hpf_y1_f32[3];
+    float32_t coupling_hpf_a_f32;
+    float32_t triode_bias_out_f32;
+    float32_t triode_linear_scale_f32;
+    float32_t presence_gain_f32;
+    SAB_aa_stage_t nonlinear_aa[5];
 
     // -----------------
     // 2) TONE STACK (3-band, pre-distortion)

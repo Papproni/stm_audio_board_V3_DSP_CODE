@@ -2,9 +2,23 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_distortion.h"
+#include <math.h>
+#include <string.h>
+
+#define DISTORTION_SCALE 2147483648.0f
+#define DISTORTION_CLIP_LEVEL 0.85f
 
 void SAB_distortion_delete( SAB_distortion_tst* self){
-    // TODO
+    (void)self;
+}
+
+static float distortion_hard_clip(float input, const void *context)
+{
+    const float gain = *(const float*)context;
+    const float driven = input * gain;
+    if (driven > DISTORTION_CLIP_LEVEL) return DISTORTION_CLIP_LEVEL;
+    if (driven < -DISTORTION_CLIP_LEVEL) return -DISTORTION_CLIP_LEVEL;
+    return driven;
 }
 
 
@@ -30,10 +44,25 @@ void SAB_distortion_init( SAB_distortion_tst* self){
     add_parameter(&self->intercom_parameters_aun[9],"NONE",PARAM_TYPE_POT,69);
     add_parameter(&self->intercom_parameters_aun[10],"NONE",PARAM_TYPE_POT,69);
     add_parameter(&self->intercom_parameters_aun[11],"NONE",PARAM_TYPE_POT,69);
+    self->gain_f32 = conv_raw_to_param_value(
+        self->intercom_parameters_aun[3].value_u8, 1.0f, 20.0f);
+    SAB_aa_stage_init(&self->distortion_aa, 48000.0f, 18000.0f);
 };
 
 // Process Function for SAB_distortion_tst
 float32_t SAB_distortion_process( SAB_distortion_tst* self, float input_f32){
-    // TODO
+    const uint8_t raw_gain = self->intercom_parameters_aun[3].value_u8;
+    self->gain_f32 = conv_raw_to_param_value(raw_gain, 1.0f, 20.0f);
+    float input = isfinite(input_f32) ? input_f32 / DISTORTION_SCALE : 0.0f;
+    if (input > 8.0f) input = 8.0f;
+    if (input < -8.0f) input = -8.0f;
+    float output = SAB_aa_stage_process(&self->distortion_aa, input,
+                                        distortion_hard_clip,
+                                        &self->gain_f32);
+    /* The reconstruction IIR can ring beyond the clipper's threshold; keep
+     * the effect manager's following float-to-int32 conversion in range. */
+    if (output > 0.99f) output = 0.99f;
+    if (output < -0.99f) output = -0.99f;
+    return output * DISTORTION_SCALE;
 };
 

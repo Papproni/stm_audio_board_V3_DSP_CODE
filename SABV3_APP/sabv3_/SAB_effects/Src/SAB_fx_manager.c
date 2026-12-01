@@ -52,6 +52,13 @@ uint32_t SAB_fx_slot_size_bytes(const SAB_fx_manager_tst *m, int slot)
         case MARK2C:        return (uint32_t)sizeof(SAB_mark2c_tst);
         case IMRE:          return (uint32_t)sizeof(SAB_step_response_tst);
         case HARMONIZER:    return (uint32_t)sizeof(SAB_harmonizer_tst);
+        case DUMBLE:        return (uint32_t)sizeof(SAB_dumble_tst);
+        case TS808:         return (uint32_t)sizeof(SAB_ts808_tst);
+        case NOISEGATE:     return (uint32_t)sizeof(SAB_noisegate_tst);
+        case JCM800:        return (uint32_t)sizeof(SAB_jcm800_tst);
+        case BE_OD:         return (uint32_t)sizeof(SAB_be_od_tst);
+        case VIOLIN:        return (uint32_t)sizeof(SAB_violin_tst);
+        case TRIANGLE:      return (uint32_t)sizeof(SAB_triangle_tst);
         default:            return 0U;
     }
 }
@@ -121,9 +128,11 @@ inline void init_effect_chain(GuitarEffect** chain, EffectType* fx_chain, int ch
             break;
         case REVERB:
             chain[i] = (GuitarEffect*)malloc(sizeof(SAB_reverb_tst));
-            chain[i]->init = (void*)SAB_reverb_init;
-            chain[i]->process = (void*)SAB_reverb_process;
-            chain[i]->delete  = (void*)SAB_reverb_delete;
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_reverb_init;
+                chain[i]->process = (void*)SAB_reverb_process;
+                chain[i]->delete  = (void*)SAB_reverb_delete;
+            }
             break;
         case BANDPASS:
             chain[i] = (GuitarEffect*)malloc(sizeof(SAB_bandpass_tst));
@@ -187,9 +196,11 @@ inline void init_effect_chain(GuitarEffect** chain, EffectType* fx_chain, int ch
             break;
         case IMRE:
             chain[i] = (GuitarEffect*)malloc(sizeof(SAB_step_response_tst));
-            chain[i]->init = (void*)SAB_step_response_init;
-            chain[i]->process = (void*)SAB_step_response_process;
-            chain[i]->delete  = (void*)SAB_step_response_delete;
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_step_response_init;
+                chain[i]->process = (void*)SAB_step_response_process;
+                chain[i]->delete  = (void*)SAB_step_response_delete;
+            }
             break;
         case HARMONIZER:
             chain[i] = (GuitarEffect*)malloc(sizeof(SAB_harmonizer_tst));
@@ -197,6 +208,62 @@ inline void init_effect_chain(GuitarEffect** chain, EffectType* fx_chain, int ch
                 chain[i]->init = (void*)SAB_harmonizer_init;
                 chain[i]->process = (void*)SAB_harmonizer_process;
                 chain[i]->delete = (void*)SAB_harmonizer_delete;
+            }
+            break;
+        case DUMBLE:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_dumble_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_dumble_init;
+                chain[i]->process = (void*)SAB_dumble_process;
+                chain[i]->delete = (void*)SAB_dumble_delete;
+            }
+            break;
+        case TS808:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_ts808_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_ts808_init;
+                chain[i]->process = (void*)SAB_ts808_process;
+                chain[i]->delete = (void*)SAB_ts808_delete;
+            }
+            break;
+        case NOISEGATE:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_noisegate_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_noisegate_init;
+                chain[i]->process = (void*)SAB_noisegate_process;
+                chain[i]->delete = (void*)SAB_noisegate_delete;
+            }
+            break;
+        case JCM800:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_jcm800_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_jcm800_init;
+                chain[i]->process = (void*)SAB_jcm800_process;
+                chain[i]->delete = (void*)SAB_jcm800_delete;
+            }
+            break;
+        case BE_OD:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_be_od_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_be_od_init;
+                chain[i]->process = (void*)SAB_be_od_process;
+                chain[i]->delete = (void*)SAB_be_od_delete;
+            }
+            break;
+        case VIOLIN:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_violin_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_violin_init;
+                chain[i]->process = (void*)SAB_violin_process;
+                chain[i]->delete = (void*)SAB_violin_delete;
+            }
+            break;
+        case TRIANGLE:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_triangle_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_triangle_init;
+                chain[i]->process = (void*)SAB_triangle_process;
+                chain[i]->delete = (void*)SAB_triangle_delete;
             }
             break;
         default:
@@ -258,6 +325,20 @@ EffectType get_fx_type(char* fx_name_char) {
         return IMRE;
     } else if (strcmp(fx_name_char, "Harmonizr") == 0) {
         return HARMONIZER;
+    } else if (strcmp(fx_name_char, "Dumble") == 0) {
+        return DUMBLE;
+    } else if (strcmp(fx_name_char, "TS808") == 0) {
+        return TS808;
+    } else if (strcmp(fx_name_char, "NoiseGate") == 0) {
+        return NOISEGATE;
+    } else if (strcmp(fx_name_char, "JCM800") == 0) {
+        return JCM800;
+    } else if (strcmp(fx_name_char, "BE-OD") == 0) {
+        return BE_OD;
+    } else if (strcmp(fx_name_char, "Violin") == 0) {
+        return VIOLIN;
+    } else if (strcmp(fx_name_char, "TriWave") == 0) {
+        return TRIANGLE;
     } else {
         
         // Handle unknown effect types
@@ -462,7 +543,9 @@ void inline SAB_load_preset_from_flash(SAB_fx_manager_tst* self){
 }
 
 
-static inline  void SAB_load_current_config(SAB_fx_manager_tst* self ){
+/* Only a live effect replacement requests constructor defaults. Preset loads
+ * pass zero so deliberately muted/zero controls remain exactly as saved. */
+static inline void SAB_load_current_config_with_defaults(SAB_fx_manager_tst* self, uint16_t defaults_mask){
     for(int i=0; i<12;i++){
         self->fx_types_chain[i] = get_fx_type(self->current_preset_config_st.fx_names[i]);
     }
@@ -472,9 +555,22 @@ static inline  void SAB_load_current_config(SAB_fx_manager_tst* self ){
     init_effect_chain((GuitarEffect**)&self->fx_instances,self->fx_types_chain,12);
 
     for(int i = 0; i<12;i++){
-         // choose params
+         /* Empty/OOM slots share a const sentinel; never write its parameters. */
+         if (self->fx_instances[i]->init == NULL) {
+             self->intercom_pst->fx_param_pun[i] = NULL;
+             continue;
+         }
          for(int j=0;j<12;j++){
-        	 self->fx_instances[i]->intercom_parameters_aun[j].value_u8 = self->current_preset_config_st.fx_params_value[i][j];
+             if (defaults_mask & (uint16_t)(1U << i)) {
+                 self->current_preset_config_st.fx_params_value[i][j] = self->fx_instances[i]->intercom_parameters_aun[j].value_u8;
+             } else {
+                 self->fx_instances[i]->intercom_parameters_aun[j].value_u8 = self->current_preset_config_st.fx_params_value[i][j];
+             }
+         }
+         if (self->fx_types_chain[i]==IMRE && self->fx_instances[i]->init!=NULL) {
+             SAB_step_response_restore_parameters((SAB_step_response_tst*)self->fx_instances[i]);
+             for (int j=2;j<8;++j)
+                 self->current_preset_config_st.fx_params_value[i][j]=self->fx_instances[i]->intercom_parameters_aun[j].value_u8;
          }
  	}
     // PARAMS ASSIGN / BYPASS SWITCHES SET
@@ -494,7 +590,11 @@ static inline  void SAB_load_current_config(SAB_fx_manager_tst* self ){
         memcpy(&self->intercom_pst->loop_data[i].slot2, &self->fx_instances[i*3+1]->intercom_fx_data,sizeof(fx_data_tst));
         memcpy(&self->intercom_pst->loop_data[i].slot3, &self->fx_instances[i*3+2]->intercom_fx_data,sizeof(fx_data_tst));
     }
-}   
+}
+
+static inline void SAB_load_current_config(SAB_fx_manager_tst* self){
+    SAB_load_current_config_with_defaults(self, 0U);
+}
 
 // THis init i used the first time
 inline void  SAB_fx_manager_init( SAB_fx_manager_tst* self, sab_intercom_tst* intercom_pst, SAB_IO_HADRWARE_BUFFERS* hardware_IO_port_ptr, uint8_t* fsw1_ptr, uint8_t* fsw2_ptr){
@@ -805,14 +905,18 @@ inline void  SAB_preset_down_pressed(SAB_fx_manager_tst* self){
 inline void SAB_fx_manager_process( SAB_fx_manager_tst* self){
     if(self->intercom_pst->change_occured_flg != 0){
         if(SAB_handle_intercom_change(self)){
+            uint16_t defaults_mask = 0U;
             for(int i = 0; i<12;i++){
-                // choose params
-                for(int j=0;j<12;j++){
-                    self->current_preset_config_st.fx_params_value[i][j] = self->fx_instances[i]->intercom_parameters_aun[j].value_u8;
+                if (strcmp(self->current_preset_config_st.fx_names[i], self->fx_instances[i]->intercom_fx_data.name) != 0) {
+                    defaults_mask |= (uint16_t)(1U << i);
+                } else if (self->fx_instances[i]->init != NULL) {
+                    for(int j=0;j<12;j++){
+                        self->current_preset_config_st.fx_params_value[i][j] = self->fx_instances[i]->intercom_parameters_aun[j].value_u8;
+                    }
                 }
             }
             SAB_cleanup_effect_chain(self->fx_instances,12);
-            SAB_load_current_config(self);
+            SAB_load_current_config_with_defaults(self, defaults_mask);
         }
     }
     SAB_process_effect_chain(self,self->fx_instances,12);

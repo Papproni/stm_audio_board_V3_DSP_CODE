@@ -4,7 +4,7 @@ Generated on: 2024.11.29. */
 #include "SAB_fuzz.h"
 
 void SAB_fuzz_delete( SAB_fuzz_tst* self){
-    // TODO
+    (void)self;
 }
 
 
@@ -32,6 +32,7 @@ void SAB_fuzz_init( SAB_fuzz_tst* self){
     add_parameter(&self->intercom_parameters_aun[11],"NONE",PARAM_TYPE_UNUSED,69);
 
     self->ths_f32 = INT32_MAX/5/4;
+    SAB_aa_stage_init(&self->clipping_aa, 48000.0f, 18000.0f);
 };
 
 static float32_t limit(float32_t in, float32_t min, float32_t max){
@@ -43,6 +44,17 @@ static float32_t limit(float32_t in, float32_t min, float32_t max){
 	return in;
 }
 
+typedef struct {
+    float gain;
+    float threshold;
+} SAB_fuzz_clip_context_t;
+
+static float fuzz_clip_aa(float input, const void *context)
+{
+    const SAB_fuzz_clip_context_t *clip = (const SAB_fuzz_clip_context_t*)context;
+    return limit(input * clip->gain, clip->threshold, clip->threshold);
+}
+
 // Process Function for SAB_fuzz_tst
 float32_t SAB_fuzz_process( SAB_fuzz_tst* self, float input_f32){
 	self->gain_f32 		= conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0, 20);
@@ -51,8 +63,9 @@ float32_t SAB_fuzz_process( SAB_fuzz_tst* self, float input_f32){
 
 
 
-	// limit input
-	output_f32 = limit(input_f32*self->gain_f32, self->ths_f32,self->ths_f32);
+	const SAB_fuzz_clip_context_t clip = {self->gain_f32, self->ths_f32};
+	output_f32 = SAB_aa_stage_process(&self->clipping_aa, input_f32,
+	                                  fuzz_clip_aa, &clip);
 
 	output_f32 = output_f32*self->vol_f32;
 
