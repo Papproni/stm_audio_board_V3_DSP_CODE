@@ -41,6 +41,7 @@ Generated on: 2024.11.28. */
 #include "SAB_be_od.h"
 #include "SAB_violin.h"
 #include "SAB_triangle.h"
+#include "SAB_phase90.h"
 #include "stdint.h"
 #include "arm_math.h"
 
@@ -79,7 +80,8 @@ typedef enum {
     JCM800,
     BE_OD,
     VIOLIN,
-    TRIANGLE
+    TRIANGLE,
+    PHASE90
 } EffectType;
 
 volatile typedef struct{

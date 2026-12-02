@@ -71,3 +71,10 @@ USER_OBJS += ./SAB_effects/Src/SAB_triangle.o
 C_DEPS += ./SAB_effects/Src/SAB_triangle.d
 endif
 -include ./SAB_effects/Src/SAB_triangle.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_phase90.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_phase90.o
+USER_OBJS += ./SAB_effects/Src/SAB_phase90.o
+C_DEPS += ./SAB_effects/Src/SAB_phase90.d
+endif
+-include ./SAB_effects/Src/SAB_phase90.d
