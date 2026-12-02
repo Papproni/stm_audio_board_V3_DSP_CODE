@@ -354,6 +354,60 @@ static int32_t callback_octave_effect(struct octave_effects_st* self,int32_t inp
 	return self->output_f32;
 }
 
+/* At 48 kHz the sustain shifter can read tens of milliseconds behind a
+ * new pick. Read that attack at half speed from the same ring, without
+ * a monophonic note detector or a dry-signal shortcut. */
+enum { SUB_PREROLL = 24, SUB_DECLICK = 192, SUB_REARM = 1680,
+       SUB_HOLD = 2880, SUB_FADE = 1920, SUB_END = SUB_HOLD + SUB_FADE };
+
+static float sub_attack(octave_effects_tst *self, float sample, float sustain)
+{
+    /* A re-pick can add little bass energy to an already ringing string.
+     * Include the pick edge before the SUB low-pass in the detector only. */
+    float delta = self->input_f32 - self->sub_last_input;
+    float edge = delta - self->sub_last_delta;
+    self->sub_last_input = self->input_f32;
+    self->sub_last_delta = delta;
+    float edge_level = fabsf(edge);
+    int pick_edge = edge_level > 3.0f * self->sub_edge_peak + 8192.0f;
+    self->sub_edge_peak = fmaxf(edge_level, 0.999f * self->sub_edge_peak);
+    float level = fabsf(sample);
+    /* Peak follower with a slow enough release to bridge bass zero crossings. */
+    self->sub_fast_env += (level - self->sub_fast_env) *
+        (level > self->sub_fast_env ? 0.06f : 0.002f);
+    self->sub_slow_env += 0.0007f * (self->sub_fast_env - self->sub_slow_env);
+    if (self->sub_fast_env < 1.15f * self->sub_slow_env + 1.0f)
+        self->sub_armed = 1;
+    if (self->sub_armed && self->sub_attack_age >= SUB_REARM &&
+        (pick_edge || self->sub_fast_env > 1.8f * self->sub_slow_env + 64.0f)) {
+        self->sub_armed = 0;
+        self->sub_attack_age = 0;
+        self->sub_attack_start = self->WtrP - SUB_PREROLL;
+        if (self->sub_attack_start < 0) self->sub_attack_start += self->BufSize;
+        /* Match the previous SUB output even when re-picking mid-grain. */
+        self->sub_attack_offset = self->octave_down_1_f32 - sustain;
+    }
+    if (self->sub_attack_age >= SUB_END) return sustain;
+    int age = self->sub_attack_age++;
+    int i = self->sub_attack_start + age / 2;
+    if (i >= self->BufSize) i -= self->BufSize;
+    float attack = self->Buf[i];
+    if (age & 1) {
+        int next = i + 1 == self->BufSize ? 0 : i + 1;
+        attack += 0.5f * (self->Buf[next] - attack);
+    }
+    if (age < SUB_DECLICK) {
+        /* Fade the actual pick waveform, not just its initial offset:
+         * pre-roll can be silent before a sharp transient arrives. */
+        float t = (float)age / SUB_DECLICK;
+        float wet = t * t * (3.0f - 2.0f * t);
+        float previous = sustain + self->sub_attack_offset;
+        return previous + wet * (attack - previous);
+    }
+    if (age < SUB_HOLD) return attack;
+    return attack + (sustain - attack) * ((float)(age - SUB_HOLD) / SUB_FADE);
+}
+
 static float32_t Do_PitchShift(struct octave_effects_st* self, float32_t sample_f32) {
 
 	int RdPtr_Int ;
@@ -395,6 +449,7 @@ static float32_t Do_PitchShift(struct octave_effects_st* self, float32_t sample_
 
 	//do cross-fading and sum up
 	sum = (Rd0*self->CrossFade + Rd1*(1.0f-self->CrossFade));
+	sum = sub_attack(self, sample_f32, sum);
 
 	//increment fractional read-pointer and write-pointer
 	self->Rd_P += self->Shift;
@@ -490,6 +545,13 @@ void SAB_octave_init(octave_effects_tst* self){
 	memset(self->biquad_filter_for_sub_states_af32, 0, sizeof(self->biquad_filter_for_sub_states_af32));
 	self->Shift = 0.5;
 	self->BufSize = 5000;
+	memset(self->Buf, 0, self->BufSize * sizeof(self->Buf[0]));
+	self->sub_fast_env = self->sub_slow_env = self->sub_attack_offset = 0.0f;
+	self->sub_last_input = self->sub_last_delta = self->sub_edge_peak = 0.0f;
+	self->octave_down_1_f32 = 0.0f;
+	self->sub_attack_age = SUB_END;
+	self->sub_attack_start = 0;
+	self->sub_armed = 1;
 	self->Overlap = 2500;
 	self->Rd_P = 0;
 	self->WtrP = 0;

@@ -515,7 +515,7 @@ int main(void)
 	 	  	 	    fx_start_cycles = DWT->CYCCNT;
     SAB_fx_manager_process(&SAB_fx_manager_st);
     /* Record the guitar ADC input before the effects-chain routing. */
-    USBD_AudioIF_CaptureTick(effects_io_port.in1_i32);
+    USBD_AudioIF_CaptureTick(effects_io_port.out4_i32);
     fx_end_cycles = DWT->CYCCNT;
     {
         uint32_t tc = fx_end_cycles - fx_start_cycles;

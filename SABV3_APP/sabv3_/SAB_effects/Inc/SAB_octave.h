@@ -105,6 +105,10 @@ typedef struct octave_effects_st{
 	float Rd_P;
 	float CrossFade;
 	float Shift;
+	/* Per-instance SUB pick detector and half-speed attack read head. */
+	float sub_fast_env, sub_slow_env, sub_attack_offset;
+	float sub_last_input, sub_last_delta, sub_edge_peak;
+	int sub_attack_age, sub_attack_start, sub_armed;
 
 	// DSP functions
 	 void (*subbandfilter_calculation) (struct octave_effects_st* self);
