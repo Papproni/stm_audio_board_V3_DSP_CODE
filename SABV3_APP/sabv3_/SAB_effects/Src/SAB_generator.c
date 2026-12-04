@@ -2,6 +2,9 @@
 Generated on:  */
 
 #include "SAB_generator.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stdint.h>
 
@@ -50,7 +53,7 @@ float32_t SAB_generator_process( SAB_generator_tst* self, float32_t input_f32){
 
     // Generated outputs from other Jinja templates
 
-    self->generator_block_block1_phase += self->param_1_value * (1.0f / 48000.0f);
+    self->generator_block_block1_phase += self->param_1_value * (1.0f / ((float)SAB_EFFECT_SAMPLE_RATE_HZ));
 
     // wrap into [0,1) without jumps
     if (self->generator_block_block1_phase >= 1.0f)

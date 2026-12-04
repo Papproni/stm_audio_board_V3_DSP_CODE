@@ -1,9 +1,12 @@
 #include "SAB_violin.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
-#define VIOLIN_FS 48000.0f
+#define VIOLIN_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define VIOLIN_PI 3.14159265358979323846f
 #define VIOLIN_SCALE 2147483648.0f
 #define VIOLIN_INPUT_LIMIT 2147483520.0f
@@ -12,12 +15,12 @@
 #define VIOLIN_OPEN_LEVEL 0.0025f
 #define VIOLIN_THRESHOLD_MIN 0.00025f
 #define VIOLIN_THRESHOLD_MAX 0.08f
-#define VIOLIN_ENV_ATTACK 0.0206f /* approximately 1 ms */
-#define VIOLIN_ENV_RELEASE 0.0002975f /* approximately 70 ms */
-#define VIOLIN_BACKGROUND_ATTACK 0.00104f /* approximately 20 ms */
-#define VIOLIN_BACKGROUND_RELEASE 0.0001f /* approximately 200 ms */
-#define VIOLIN_GAIN_UP 0.00208f /* approximately 10 ms */
-#define VIOLIN_GAIN_DOWN 0.00052f /* approximately 40 ms */
+#define VIOLIN_ENV_ATTACK (0.0206f * SAB_EFFECT_LEGACY_RATE_RATIO) /* approximately 1 ms */
+#define VIOLIN_ENV_RELEASE (0.0002975f * SAB_EFFECT_LEGACY_RATE_RATIO) /* approximately 70 ms */
+#define VIOLIN_BACKGROUND_ATTACK (0.00104f * SAB_EFFECT_LEGACY_RATE_RATIO) /* approximately 20 ms */
+#define VIOLIN_BACKGROUND_RELEASE (0.0001f * SAB_EFFECT_LEGACY_RATE_RATIO) /* approximately 200 ms */
+#define VIOLIN_GAIN_UP (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO) /* approximately 10 ms */
+#define VIOLIN_GAIN_DOWN (0.00052f * SAB_EFFECT_LEGACY_RATE_RATIO) /* approximately 40 ms */
 #define VIOLIN_BOW_RATE 4.2f
 
 #include "SAB_violin_ir.inc"

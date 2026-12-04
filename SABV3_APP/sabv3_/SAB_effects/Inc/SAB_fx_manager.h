@@ -1,7 +1,20 @@
 /*THIS FILE IS GENERATED! DO NOT MODIFY!
 Generated on: 2024.11.28. */
 
-#ifndef SAB_FX_MANAGER_H
+/* Native effects/SAI/codec rate on this board (48000U or 96000U).
+ * Keep the CubeMX SAI rate in sync when regenerating. USB stays at 48 kHz. */
+#ifndef SAB_EFFECT_SAMPLE_RATE_HZ
+#define SAB_EFFECT_SAMPLE_RATE_HZ 96000U
+#endif
+
+/* Convert legacy 48 kHz per-sample coefficients and sample counts. */
+#define SAB_EFFECT_REFERENCE_RATE_HZ 48000U
+#define SAB_EFFECT_CPU_CYCLES_PER_SAMPLE (550000000U / SAB_EFFECT_SAMPLE_RATE_HZ)
+#define SAB_EFFECT_LEGACY_RATE_RATIO ((float)SAB_EFFECT_REFERENCE_RATE_HZ / SAB_EFFECT_SAMPLE_RATE_HZ)
+#define SAB_EFFECT_SAMPLES_FROM_48K(n) ((n) * SAB_EFFECT_SAMPLE_RATE_HZ / SAB_EFFECT_REFERENCE_RATE_HZ)
+
+/* Rate-only consumers do not need the manager or MCU types. */
+#if !defined(SAB_FX_MANAGER_RATE_ONLY) && !defined(SAB_FX_MANAGER_H)
 #define SAB_FX_MANAGER_H
 
 

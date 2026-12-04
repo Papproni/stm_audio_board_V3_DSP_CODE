@@ -1,9 +1,12 @@
 #include "SAB_phase90.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "arm_math.h"
 #include <math.h>
 #include <string.h>
 
-#define PHASE90_SAMPLE_RATE 48000.0f
+#define PHASE90_SAMPLE_RATE ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define PHASE90_TWO_PI 6.28318530718f
 #define PHASE90_PI 3.14159265359f
 #define PHASE90_SCALE 2147483648.0f

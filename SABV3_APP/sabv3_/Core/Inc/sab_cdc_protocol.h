@@ -83,10 +83,7 @@ enum {
     SABQ_CMD_PRESET_RESTORE_ABORT  = 0x2C, /* req: empty -> discard staged */
 };
 
-/* CPU budget per sample: 1/48000 s @ 550 MHz = 11458 cycles (one SAI sample per
- * DMA completion; the FX pass computes all four inputs for that single sample).
- * GET_CPULOAD reports it so the host can turn measured cycles into a % of CPU. */
-#define SABQ_CPU_BLOCK_BUDGET   11458U
+/* GET_CPULOAD reports the live effect-manager cycle budget. */
 #define SABQ_PRESET_SAVEFILE_CHUNK_SIZE 480U
 
 /* Response command = request command | 0x80 */

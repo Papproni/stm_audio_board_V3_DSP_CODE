@@ -1,11 +1,14 @@
 /* Original algorithm, not a circuit simulation or captured amplifier. */
 #include "SAB_dumble.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
 #define DUMBLE_SCALE 2147483648.0f
-#define DUMBLE_FS 48000.0f
+#define DUMBLE_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 
 static float bounded(float x, float lo, float hi)
 {
@@ -42,11 +45,11 @@ static void slew_filter(SAB_biquad_tst *f, const float c[5])
     /* CMSIS coefficients have inverted feedback signs. Convex interpolation
      * of these stable, low-Q denominators stays within the stability triangle.
      * Named fields avoid pointer arithmetic across separate struct members. */
-    f->b0 += 0.00208f*(c[0]-f->b0);
-    f->b1 += 0.00208f*(c[1]-f->b1);
-    f->b2 += 0.00208f*(c[2]-f->b2);
-    f->a1 += 0.00208f*(-c[3]-f->a1);
-    f->a2 += 0.00208f*(-c[4]-f->a2);
+    f->b0 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(c[0]-f->b0);
+    f->b1 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(c[1]-f->b1);
+    f->b2 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(c[2]-f->b2);
+    f->a1 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(-c[3]-f->a1);
+    f->a2 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(-c[4]-f->a2);
 }
 
 void SAB_dumble_init(SAB_dumble_tst *self)
@@ -81,12 +84,12 @@ void SAB_dumble_init(SAB_dumble_tst *self)
     SAB_biquad_set_lowshelf(&self->bass, DUMBLE_FS, 150.0f, 6.0f);
     SAB_biquad_set_peak(&self->mid, DUMBLE_FS, 750.0f, 0.7f, 6.0f);
     SAB_biquad_set_highshelf(&self->treble, DUMBLE_FS, 2500.0f, 6.0f);
-    SAB_biquad_set_highshelf(&self->presence, 96000.0f, 3500.0f, 6.0f);
-    SAB_biquad_set_lpf(&self->cab, 96000.0f, 4500.0f, 0.7071f);
-    SAB_biquad_set_lpf(&self->interstage, 96000.0f, 9000.0f, 0.7071f);
+    SAB_biquad_set_highshelf(&self->presence, (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ), 3500.0f, 6.0f);
+    SAB_biquad_set_lpf(&self->cab, (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ), 4500.0f, 0.7071f);
+    SAB_biquad_set_lpf(&self->interstage, (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ), 9000.0f, 0.7071f);
     /* TPT one-pole complementary split, not a second biquad designer.
      * High + low reconstruct the input exactly in the linear limit. */
-    const float split_g = tanf(3.14159265358979323846f * 180.0f / 96000.0f);
+    const float split_g = tanf(3.14159265358979323846f * 180.0f / (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ));
     self->bass_split_g = split_g / (1.0f + split_g);
     self->body_bias = soft(0.035f);
     self->edge_bias = soft(0.12f);
@@ -97,8 +100,8 @@ void SAB_dumble_init(SAB_dumble_tst *self)
      * and anti-alias lowpasses, both at 18 kHz / 96 kHz. */
     for (unsigned i=0; i<2; ++i) {
         float q = i == 0 ? 0.5411961f : 1.3065630f;
-        SAB_biquad_set_lpf(&self->up[i], 96000.0f, 18000.0f, q);
-        SAB_biquad_set_lpf(&self->down[i], 96000.0f, 18000.0f, q);
+        SAB_biquad_set_lpf(&self->up[i], (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ), 18000.0f, q);
+        SAB_biquad_set_lpf(&self->down[i], (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ), 18000.0f, q);
     }
 }
 
@@ -108,7 +111,7 @@ float SAB_dumble_process(SAB_dumble_tst *self, float input)
      * every sample (~10 ms). No trigonometry, pow or allocation here. */
     if ((self->control_tick++ & 31U) == 0U) read_controls(self);
     for (unsigned i=0; i<12; ++i)
-        self->smooth[i] += 0.00208f*(self->target[i]-self->smooth[i]);
+        self->smooth[i] += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(self->target[i]-self->smooth[i]);
     unsigned lo = ((unsigned)self->target[5]*6U) >> 8;
     unsigned hi = ((unsigned)self->target[6]*6U) >> 8;
     slew_filter(&self->low, self->low_table[lo]);

@@ -47,7 +47,9 @@ or redesign filters that had unusual existing coefficients:
   fixed coefficient tables verbatim. The pitch table has negative numerator
   values; its name is historical, not a newly verified 500 Hz design.
 - Octave's MATLAB-designed subband filter-bank tables remain effect-specific
-  data: they are not copies of the RBJ coefficient algorithm. Reverb's one-pole
+  data: they are not copies of the RBJ coefficient algorithm. Octave and the
+  tuner retarget their 48 kHz reference coefficients with `SAB_biquad_retarget`
+  at initialization, preserving the original bytes at 48 kHz. Reverb's one-pole
   damping and other first-order filters are not biquads and remain unchanged.
 
 Do not reintroduce local coefficient calculators in an effect or future code

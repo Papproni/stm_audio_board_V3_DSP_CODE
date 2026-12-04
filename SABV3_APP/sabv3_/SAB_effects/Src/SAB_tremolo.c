@@ -2,10 +2,13 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_tremolo.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "arm_math.h"
 #include <math.h>
 
-#define TREMOLO_SAMPLE_RATE 48000.0f
+#define TREMOLO_SAMPLE_RATE ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define TREMOLO_TWO_PI 6.28318530718f
 
 static const float division_beats[7] = {

@@ -3,14 +3,17 @@
  * Shockley pair table + fixed-cost implicit feedback capacitor solution.
  */
 #include "SAB_ts808.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 #include "SAB_ts808_diodes.inc"
 
 #define TS808_SCALE 2147483648.0f
-#define TS808_FS 48000.0f
-#define TS808_OS_FS 96000.0f
+#define TS808_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
+#define TS808_OS_FS (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define TS808_VOLTS 4.0f /* Calibration assumption: codec full-scale = 4 V peak. */
 #define TS808_GC (2.0f * TS808_OS_FS * 51.0e-12f)
 #define TS808_DIODE_STEP (0.8f / 256.0f)

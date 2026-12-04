@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_pitchshift.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 
 void SAB_pitchshift_delete( SAB_pitchshift_tst* self){
     // TODO
@@ -77,8 +80,11 @@ void SAB_pitchshift_init( SAB_pitchshift_tst* self){
 
 
     self->Shift = 0.5;
-	self->BufSize = 7000;
-	self->Overlap = 3500;
+	/* Preserve window time up to the existing per-instance allocation. */
+    const int available = sizeof(self->Buf) / sizeof(self->Buf[0]);
+    self->BufSize = SAB_EFFECT_SAMPLES_FROM_48K(7000);
+    if (self->BufSize > available) self->BufSize = available;
+	self->Overlap = self->BufSize / 2;
 	self->Rd_P = 0;
 	self->WtrP = 0;
 	self->CrossFade = 0;

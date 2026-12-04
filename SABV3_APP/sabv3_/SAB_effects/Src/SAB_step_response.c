@@ -1,6 +1,9 @@
 /* ImRe: original filter-based cabinet approximations, not captured IRs.
  * Historical file/type names are retained for existing effect integration. */
 #include "SAB_step_response.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -98,7 +101,7 @@ void SAB_step_response_init(SAB_step_response_tst *self)
     add_parameter(&self->intercom_parameters_aun[9], "NONE", PARAM_TYPE_UNUSED, 0);
     add_parameter(&self->intercom_parameters_aun[10], "NONE", PARAM_TYPE_UNUSED, 0);
     add_parameter(&self->intercom_parameters_aun[11], "NONE", PARAM_TYPE_UNUSED, 0);
-    self->sample_rate_f32=48000.0f;
+    self->sample_rate_f32=((float)SAB_EFFECT_SAMPLE_RATE_HZ);
     for (unsigned p=0;p<CAB_PRESET_COUNT;++p) design_profile(self,p);
     SAB_step_response_restore_parameters(self);
 }

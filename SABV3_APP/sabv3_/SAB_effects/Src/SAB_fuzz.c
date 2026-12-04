@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_fuzz.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 
 void SAB_fuzz_delete( SAB_fuzz_tst* self){
     (void)self;
@@ -32,7 +35,7 @@ void SAB_fuzz_init( SAB_fuzz_tst* self){
     add_parameter(&self->intercom_parameters_aun[11],"NONE",PARAM_TYPE_UNUSED,69);
 
     self->ths_f32 = INT32_MAX/5/4;
-    SAB_aa_stage_init(&self->clipping_aa, 48000.0f, 18000.0f);
+    SAB_aa_stage_init(&self->clipping_aa, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 18000.0f);
 };
 
 static float32_t limit(float32_t in, float32_t min, float32_t max){

@@ -54,6 +54,8 @@ void SAB_biquad_coeffs_legacy(float out[5], SAB_biquad_type_ten type,
  * and mixed-double normalization. Do not replace with the ordinary LPF.
  */
 void SAB_biquad_octave_sub_coeffs(float out[5]);
+/* Retarget a fixed CMSIS-format biquad by inverse/forward bilinear mapping. */
+void SAB_biquad_retarget(float out[5], const float in[5], float from_fs, float to_fs);
 extern const float SAB_biquad_octave_hp50[5];
 extern const float SAB_biquad_pitch_lp500[5];
 

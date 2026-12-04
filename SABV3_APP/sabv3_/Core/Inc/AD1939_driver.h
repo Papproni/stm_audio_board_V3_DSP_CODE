@@ -44,15 +44,14 @@
 
 
 
-static SPI_HandleTypeDef* AD1939_spi;
 
-static uint8_t TXdata[3];
-static uint8_t RXdata[3];
 
 // send bytes
 int ad1939_write_reg(uint8_t reg_address, uint8_t data);
 
-int ad1939_read_reg(uint8_t reg_address, uint8_t data);
+int ad1939_read_reg(uint8_t reg_address, uint8_t *data);
+extern volatile uint8_t ad1939_registers[AD1939_ADC_Control_2 + 1U];
+extern volatile int ad1939_init_result;
 
 // FUNCTION: ad1939_init sets up the interface
 int ad1939_init(SPI_HandleTypeDef* hspi_codec);

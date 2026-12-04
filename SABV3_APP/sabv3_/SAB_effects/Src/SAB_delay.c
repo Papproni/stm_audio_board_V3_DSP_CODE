@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_delay.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 
 static void calculate_buffer_location(SAB_delay_tst* self){
 	uint32_t delay_samples_u32 = self->time_in_buffer_u32;
@@ -94,7 +97,7 @@ void SAB_delay_init( SAB_delay_tst* self){
 // Process Function for SAB_delay_tst
 float32_t SAB_delay_process( SAB_delay_tst* self, float input_f32){
 	self->feedback_f32  			= conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0, 1);
-	self->time_in_buffer_u32 		= conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,1, SAB_DELAY_BUFFER_SIZE-1);
+	self->time_in_buffer_u32 		= conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,1, SAB_DELAY_BUFFER_SIZE-1) / SAB_EFFECT_LEGACY_RATE_RATIO;
 	self->mix_f32 					= conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0, 1);
 	self->reverse_u8 				= self->intercom_parameters_aun[3].value_u8;
 	calculate_buffer_location(self);

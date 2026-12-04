@@ -2,6 +2,9 @@
 Generated on:  */
 
 #include "SAB_bandpass.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_biquad.h"
 #include <math.h>
 #include <stdint.h>
@@ -64,7 +67,7 @@ float32_t SAB_bandpass_process( SAB_bandpass_tst* self, float32_t input_f32){
     self->input_block_block0_output_f32 = input_f32;
     
     // Biquad filter process function
-SAB_biquad_coeffs_legacy(self->biquad_filter_block_block2_coeffs_af32, SAB_BIQUAD_BANDPASS, 48000.0f, self->param_1_value, self->param_2_value);
+SAB_biquad_coeffs_legacy(self->biquad_filter_block_block2_coeffs_af32, SAB_BIQUAD_BANDPASS, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), self->param_1_value, self->param_2_value);
 arm_biquad_cascade_df2T_f32(&self->biquad_filter_block_block2, &self->input_block_block0_output_f32, &self->biquad_filter_block_block2_output_f32, 1);
 self->biquad_filter_block_block2_output_f32 *= self->param_3_value;
     

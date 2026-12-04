@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_flanger.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "arm_math.h"
 
 static void calculate_buffer_location(SAB_flanger_tst* self){
@@ -59,7 +62,7 @@ void SAB_flanger_init( SAB_flanger_tst* self){
     self->current_counter_i32  = 0;
     self->delayed_counter_i32 = 0;  // Will be set by calculate_buffer_location
     self->modulation_counter_f32 = 1.0;  // Direction: 1 = up, -1 = down
-    self->depth_f32 = 20.0;  // Start with delay in middle of typical range
+    self->depth_f32 = 20.0 / SAB_EFFECT_LEGACY_RATE_RATIO;  // Start with delay in middle of typical range
     self->param_1_value = 50.0;  // Sweep counter starts at 50 for faster initial response
     
     // Initialize buffer
@@ -71,16 +74,16 @@ void SAB_flanger_init( SAB_flanger_tst* self){
 // Process Function for SAB_flanger_tst
 float32_t SAB_flanger_process( SAB_flanger_tst* self, float input_f32){
     // Read parameters from potentiometers (fixed ranges)
-    float32_t sweep_rate = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8, 50, 500);   // Sweep rate: 50-500 samples between changes (faster sweep with higher pot)
-    float32_t max_delay = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8, 10, 70);    // Max delay: 10-70 samples (longer delay with higher pot)
-    float32_t min_delay = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8, 2, 20);     // Min delay: 2-20 samples (longer delay with higher pot)
+    float32_t sweep_rate = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8, 50, 500) / SAB_EFFECT_LEGACY_RATE_RATIO;   // Sweep rate: 50-500 samples between changes (faster sweep with higher pot)
+    float32_t max_delay = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8, 10, 70) / SAB_EFFECT_LEGACY_RATE_RATIO;    // Max delay: 10-70 samples (longer delay with higher pot)
+    float32_t min_delay = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8, 2, 20) / SAB_EFFECT_LEGACY_RATE_RATIO;     // Min delay: 2-20 samples (longer delay with higher pot)
     self->mix_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[3].value_u8, 0.3, 1.0);        // Wet/dry mix: 0.3-1.0 (more wet with higher pot)
     self->feedback_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[4].value_u8, 0.1, 0.7);   // Feedback: 0.1-0.7 (more feedback with higher pot)
     
     // Triangle wave sweep (like Flanger_sweep in the example)
     self->param_1_value -= 1.0;  // Decrement sweep counter
     if (self->param_1_value <= 0.0) {  
-        self->depth_f32 += self->modulation_counter_f32 * 2.0;  // Step by 2.0 samples for faster modulation
+        self->depth_f32 += self->modulation_counter_f32 * 2.0 / SAB_EFFECT_LEGACY_RATE_RATIO;  // Step by 2.0 samples for faster modulation
         
         if (self->depth_f32 > max_delay) {
             self->modulation_counter_f32 = -1.0;  // Reverse to go down

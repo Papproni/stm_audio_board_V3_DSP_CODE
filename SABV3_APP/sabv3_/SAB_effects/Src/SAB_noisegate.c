@@ -1,4 +1,7 @@
 #include "SAB_noisegate.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
@@ -6,8 +9,8 @@
 #define GATE_SCALE 2147483648.0f
 /* Largest float below +2^31, safe for the chain's float -> int32 conversion. */
 #define GATE_SAMPLE_LIMIT 2147483520.0f
-#define GATE_PEAK_DECAY 0.9979188352992993f /* exp(-1/(48000*0.010)) */
-#define GATE_CONTROL_SLEW 0.00208f
+#define GATE_PEAK_DECAY (1.0f - (1.0f - 0.9979188352992993f) * SAB_EFFECT_LEGACY_RATE_RATIO)
+#define GATE_CONTROL_SLEW (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)
 
 static float bounded(float x,float lo,float hi)
 {
@@ -16,7 +19,7 @@ static float bounded(float x,float lo,float hi)
 
 static uint32_t time_samples(float ms)
 {
-    return (uint32_t)(48.0f*ms+0.5f);
+    return (uint32_t)((SAB_EFFECT_SAMPLE_RATE_HZ * 0.001f)*ms+0.5f);
 }
 
 /* Called on changed controls only (or init), never once per audio sample.

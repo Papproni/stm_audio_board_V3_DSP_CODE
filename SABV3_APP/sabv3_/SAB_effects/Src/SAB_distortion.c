@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_distortion.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <string.h>
 
@@ -46,7 +49,7 @@ void SAB_distortion_init( SAB_distortion_tst* self){
     add_parameter(&self->intercom_parameters_aun[11],"NONE",PARAM_TYPE_POT,69);
     self->gain_f32 = conv_raw_to_param_value(
         self->intercom_parameters_aun[3].value_u8, 1.0f, 20.0f);
-    SAB_aa_stage_init(&self->distortion_aa, 48000.0f, 18000.0f);
+    SAB_aa_stage_init(&self->distortion_aa, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 18000.0f);
 };
 
 // Process Function for SAB_distortion_tst

@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include <math.h>
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_overdrive.h"
 
 void SAB_overdrive_delete( SAB_overdrive_tst* self){
@@ -148,7 +151,7 @@ void SAB_overdrive_init( SAB_overdrive_tst* self){
 
     self->ths_f32 = INT32_MAX/5/4;
 
-    self->fs = 48000;
+    self->fs = ((float)SAB_EFFECT_SAMPLE_RATE_HZ);
     self->env = 0.0f;
     self->gain = 0.75f;
     self->tight = 0.6f;
@@ -173,12 +176,12 @@ void SAB_overdrive_init( SAB_overdrive_tst* self){
     SAB_biquad_reset(&self->fizz_notch);
 
     // fixed cab / safety filters
-    SAB_biquad_set_hpf(&self->cab_hpf, 48000, 80.0f, 0.707f);
-    SAB_biquad_set_lpf(&self->cab_lpf, 48000, 6200.0f, 0.707f);
-    SAB_biquad_set_peak(&self->fizz_notch, 48000, 4200.0f, 2.5f, -5.0f);
-    SAB_biquad_set_lpf(&self->input_lpf_16k, 48000, 16000.0f, 0.707f);
+    SAB_biquad_set_hpf(&self->cab_hpf, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 80.0f, 0.707f);
+    SAB_biquad_set_lpf(&self->cab_lpf, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 6200.0f, 0.707f);
+    SAB_biquad_set_peak(&self->fizz_notch, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 4200.0f, 2.5f, -5.0f);
+    SAB_biquad_set_lpf(&self->input_lpf_16k, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 16000.0f, 0.707f);
     for (unsigned i = 0; i < 6U; ++i)
-        SAB_aa_stage_init(&self->nonlinear_aa[i], 48000.0f, 18000.0f);
+        SAB_aa_stage_init(&self->nonlinear_aa[i], ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 18000.0f);
 };
 
 

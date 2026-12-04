@@ -274,7 +274,7 @@ static void q_dispatch_frame(const uint8_t *frame)
         q_put_u32(&cbuf[ 0U], avg);
         q_put_u32(&cbuf[ 4U], peak);
         q_put_u32(&cbuf[ 8U], last);
-        q_put_u32(&cbuf[12U], SABQ_CPU_BLOCK_BUDGET);
+        q_put_u32(&cbuf[12U], SAB_EFFECT_CPU_CYCLES_PER_SAMPLE);
         q_send_response(cmd, SABQ_STATUS_OK, seq, cbuf, sizeof(cbuf));
         break;
     }

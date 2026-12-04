@@ -2,11 +2,15 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_reverb.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <string.h>
 
-#define REVERB_SHIMMER_WINDOW 512.0f
-#define REVERB_SHIMMER_MIN_DELAY 32.0f
+#define REVERB_SHIMMER_MIN_DELAY ((float)SAB_EFFECT_SAMPLES_FROM_48K(32))
+#define REVERB_SHIMMER_WINDOW fminf((float)SAB_EFFECT_SAMPLES_FROM_48K(512), \
+    (float)(REVERB_SHIMMER_BUFFER_SIZE - 1U) - REVERB_SHIMMER_MIN_DELAY)
 #define REVERB_SHIMMER_FEEDBACK 0.35f
 
 static float32_t shimmer_read(const SAB_reverb_tst* self, float32_t delay_f32)

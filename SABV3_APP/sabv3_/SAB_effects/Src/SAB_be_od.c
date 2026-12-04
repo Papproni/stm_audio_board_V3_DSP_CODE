@@ -1,12 +1,15 @@
 /* Circuit-informed BE-OD approximation; not a measured pedal capture. */
 #include "SAB_be_od.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
 #define BEOD_SCALE 2147483648.0f
-#define BEOD_FS 48000.0f
-#define BEOD_OS_FS 96000.0f
+#define BEOD_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
+#define BEOD_OS_FS (2.0f * (float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define BEOD_PI 3.14159265358979323846f
 #define BEOD_SLEW 0.00208f
 

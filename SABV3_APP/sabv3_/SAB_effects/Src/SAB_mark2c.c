@@ -2,11 +2,14 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_mark2c.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_biquad.h"
 #include <math.h>
 #include "arm_math.h"
 
-#define MARK2C_FS 48000.0f
+#define MARK2C_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define MARK2C_PI 3.14159265358979323846f
 #define MARK2C_INPUT_HPF_HZ 1.6f
 #define MARK2C_COUPLING_HZ 3.4f

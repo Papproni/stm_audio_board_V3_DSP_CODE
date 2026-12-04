@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_pitchdetector.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_biquad.h"
 #include "sdram_memory_handler.h"
 
@@ -197,6 +200,7 @@ void SAB_pitchdetector_delete( SAB_pitchdetector_tst* self){
 }
 
 arm_biquad_casd_df1_inst_f32 lp500;
+static float32_t pitch_lp_coeffs[5];
 float32_t lpState[4];  // 4 floats for 1 biquad stage
 
 // Preserve the existing tuned coefficient table in the shared library.
@@ -229,7 +233,9 @@ void SAB_pitchdetector_init( SAB_pitchdetector_tst* self){
 	self->input_raw_cntr_u32 = 0;
 	self->update_cntr_u32    = 0;
 
-	arm_biquad_cascade_df1_init_f32(&lp500, 1, SAB_biquad_pitch_lp500, lpState);
+	SAB_biquad_retarget(pitch_lp_coeffs, SAB_biquad_pitch_lp500,
+        SAB_EFFECT_REFERENCE_RATE_HZ, SAB_EFFECT_SAMPLE_RATE_HZ);
+	arm_biquad_cascade_df1_init_f32(&lp500, 1, pitch_lp_coeffs, lpState);
     // Allocate detection buffers from the shared SDRAM pool (sdram_memory_handler).
     // input_raw: one float/sample. sign_bits: one byte/sample -> ceil(SIZE/4) floats.
     self->input_raw_af32 = (float32_t*)sdram_malloc_float32_t_array(PITCH_DETECTOR_BUFFER_SIZE);
@@ -255,7 +261,7 @@ float32_t SAB_pitchdetector_process( SAB_pitchdetector_tst* self, float input_f3
 	self->input_raw_cntr_u32++;            // monotonic total samples seen
 	if(self->input_raw_cntr_u32 >= PITCH_DETECTOR_BUFFER_SIZE){
 		self->update_cntr_u32++;
-		if(self->update_cntr_u32 < PITCH_DETECTOR_UPDATE_STRIDE){
+		if(self->update_cntr_u32 < SAB_EFFECT_SAMPLES_FROM_48K(PITCH_DETECTOR_UPDATE_STRIDE)){
 			return 0;                     // not time to re-detect yet (output is always 0)
 		}
 		self->update_cntr_u32 = 0;
@@ -290,7 +296,7 @@ float32_t SAB_pitchdetector_process( SAB_pitchdetector_tst* self, float input_f3
         self->detected_freq_f32 = pitchdet_bitwise_autocorr_cmsis(
             self->sign_bits,
             PITCH_DETECTOR_BUFFER_SIZE,
-            48000.0f                      // sample rate
+            ((float)SAB_EFFECT_SAMPLE_RATE_HZ)                      // sample rate
         );
 
         if(self->detected_freq_f32>1){

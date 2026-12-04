@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_envelope_filter.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_biquad.h"
 #include <math.h> // Required for the log() function
 
@@ -76,7 +79,7 @@ float32_t SAB_envelope_process( SAB_envelope_tst* self, float input_f32){
     if (self->cutoff_f32 < 200.0f) self->cutoff_f32 = 200.0f;                  // Set minimum cutoff frequency
     if (self->cutoff_f32 > 3000.0f) self->cutoff_f32 = 3000.0f;              // Set maximum cutoff frequency
 
-    SAB_biquad_coeffs_legacy(self->biquad_filter_coeffs_af32, SAB_BIQUAD_LPF, 48000.0f, self->cutoff_f32, self->Q_f32);
+    SAB_biquad_coeffs_legacy(self->biquad_filter_coeffs_af32, SAB_BIQUAD_LPF, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), self->cutoff_f32, self->Q_f32);
     arm_biquad_cascade_df2T_f32(&self->biquad_filter, &input_f32, &self->biquad_filter_output_f32, 1);
 
     return self->biquad_filter_output_f32*self->vol_f32;

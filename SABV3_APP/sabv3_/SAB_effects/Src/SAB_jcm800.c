@@ -1,9 +1,12 @@
 /* Circuit-informed 2203 preamp plus lightweight power stage; no cabinet. */
 #include "SAB_jcm800.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <stddef.h>
 #include <string.h>
 #include <math.h>
-#define JCM800_SAMPLE_RATE 48000.0f
+#define JCM800_SAMPLE_RATE ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 
 #define JCM800_SCALE 2147483648.0f
 /* The codec wrapper represents about 2 V peak as full-scale Q31. */
@@ -29,7 +32,7 @@ static float slew(float x,float target,float amount)
      * Snap within a relative window wider than that accumulation floor. */
     return fabsf(x-target)<1e-5f*(1+fabsf(target))?target:x;
 }
-/* Lightweight triode-like shapers at the native 48 kHz rate. The cold
+/* Lightweight triode-like shapers at the native effect rate. The cold
  * clipper is asymmetric; this is a tone approximation, not a load-line solve. */
 static float tube_shape(unsigned stage,float x)
 {
@@ -196,7 +199,7 @@ void SAB_jcm800_init(SAB_jcm800_tst *self)
     float ib[3]={(float)(rl*norm),(float)(rl*tc*norm),0};
     float ia[3]={(float)(rs+r+rl),(float)(rs*(tc+tm)+r*tm+rl*tc),(float)(rs*tc*tm)};
     SAB_biquad_set_analog(&self->interstage,self->internal_fs,ib,ia);
-    self->dc_g=pole(12.0f,48000);
+    self->dc_g=pole(12.0f,((float)SAB_EFFECT_SAMPLE_RATE_HZ));
     self->presence_g=pole(2500.0f,JCM800_SAMPLE_RATE);
     self->sag_attack=1.0f/(0.008f*JCM800_SAMPLE_RATE);
     self->sag_release=1.0f/(0.120f*JCM800_SAMPLE_RATE);

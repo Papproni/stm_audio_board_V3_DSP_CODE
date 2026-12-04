@@ -107,11 +107,11 @@ void SAB_harmonizer_dsp_configure(SAB_harmonizer_dsp_tst *s,
 void SAB_harmonizer_dsp_init(SAB_harmonizer_dsp_tst *s)
 {
     memset(s, 0, sizeof(*s));
-    SAB_biquad_set_lpf(&s->lowpass[0], 48000, 1200, 0.5411961f);
-    SAB_biquad_set_lpf(&s->lowpass[1], 48000, 1200, 1.3065630f);
+    SAB_biquad_set_lpf(&s->lowpass[0], ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 1200, 0.5411961f);
+    SAB_biquad_set_lpf(&s->lowpass[1], ((float)SAB_EFFECT_SAMPLE_RATE_HZ), 1200, 1.3065630f);
     s->midi_note = 60;
     s->candidate_note = -1;
-    s->span = s->target_span = 1280;
+    s->span = s->target_span = SAB_EFFECT_SAMPLES_FROM_48K(1280);
     s->phase[1] = 0.25f;
     s->current_ratio[0] = s->current_ratio[1] = 1;
     s->mix = 0.5f;
@@ -164,9 +164,9 @@ static void finish_pitch(SAB_harmonizer_dsp_tst *s)
 
     periods = (int)(640.0f / (12.0f * period) + 0.5f);
     if (periods < 1) periods = 1;
-    desired_span = 24.0f * period * (float)periods;
-    if (desired_span < 800) desired_span = 800;
-    if (desired_span > 1720) desired_span = 1720;
+    desired_span = 2.0f * (SAB_EFFECT_SAMPLE_RATE_HZ / 4000U) * period * (float)periods;
+    if (desired_span < SAB_EFFECT_SAMPLES_FROM_48K(800)) desired_span = SAB_EFFECT_SAMPLES_FROM_48K(800);
+    if (desired_span > SAB_EFFECT_SAMPLES_FROM_48K(1720)) desired_span = SAB_EFFECT_SAMPLES_FROM_48K(1720);
     s->target_span = desired_span;
 }
 
@@ -243,11 +243,11 @@ static float read_delay(const SAB_harmonizer_dsp_tst *s, float delay)
     float position = (float)s->write - delay;
     unsigned index;
     float fraction;
-    if (position < 0) position += 2048;
+    if (position < 0) position += SAB_HARMONIZER_RING_SIZE;
     index = (unsigned)position;
     fraction = position - (float)index;
-    return s->audio[index & 2047u] * (1-fraction)
-         + s->audio[(index+1) & 2047u] * fraction;
+    return s->audio[index & (SAB_HARMONIZER_RING_SIZE - 1U)] * (1-fraction)
+         + s->audio[(index+1) & (SAB_HARMONIZER_RING_SIZE - 1U)] * fraction;
 }
 
 float SAB_harmonizer_dsp_process(SAB_harmonizer_dsp_tst *s, float x)
@@ -260,10 +260,10 @@ float SAB_harmonizer_dsp_process(SAB_harmonizer_dsp_tst *s, float x)
     if (x > 4) x = 4;
     if (x < -4) x = -4;
     s->audio[s->write] = x;
-    s->envelope += 0.001f * (fabsf(x) - s->envelope);
+    s->envelope += (0.001f * SAB_EFFECT_LEGACY_RATE_RATIO) * (fabsf(x) - s->envelope);
     detector_value = SAB_biquad_process(&s->lowpass[1],
         SAB_biquad_process(&s->lowpass[0], x));
-    if (++s->decimator == 12) {
+    if (++s->decimator == SAB_EFFECT_SAMPLE_RATE_HZ / 4000U) {
         s->decimator = 0;
         s->detector[s->detector_write] = detector_value;
         s->detector_write = (s->detector_write + 1) & 255u;
@@ -278,16 +278,16 @@ float SAB_harmonizer_dsp_process(SAB_harmonizer_dsp_tst *s, float x)
     analyze_step(s);
     
     /* OPTIMIZED: Drop stale notes faster (50 ms vs 100 ms) to clear way for new notes */
-    if (s->valid_age < 2401) ++s->valid_age;
-    if (s->envelope < 0.0005f || s->valid_age > 2400) unvoice(s);
+    if (s->valid_age <= SAB_EFFECT_SAMPLES_FROM_48K(2400)) ++s->valid_age;
+        if (s->envelope < 0.0005f || s->valid_age > SAB_EFFECT_SAMPLES_FROM_48K(2400)) unvoice(s);
     
-    s->gate += 0.004f * ((s->voiced ? 1.0f : 0.0f) - s->gate);
-    s->mix += 0.002f * (s->target_mix - s->mix);
-    s->volume += 0.002f * (s->target_volume - s->volume);
-    s->span += 0.001f * (s->target_span - s->span);
+    s->gate += (0.004f * SAB_EFFECT_LEGACY_RATE_RATIO) * ((s->voiced ? 1.0f : 0.0f) - s->gate);
+    s->mix += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (s->target_mix - s->mix);
+    s->volume += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (s->target_volume - s->volume);
+    s->span += (0.001f * SAB_EFFECT_LEGACY_RATE_RATIO) * (s->target_span - s->span);
     for (v = 0; v < 2; ++v) {
         float p, q, weight, gain_target;
-        s->current_ratio[v] += 0.001f * (s->ratios[v] - s->current_ratio[v]);
+        s->current_ratio[v] += (0.001f * SAB_EFFECT_LEGACY_RATE_RATIO) * (s->ratios[v] - s->current_ratio[v]);
         /* Opposite change in read delay makes read position advance at ratio. */
         p = s->phase[v] + (1.0f - s->current_ratio[v]) / s->span;
         if (p < 0) p += 1;
@@ -297,10 +297,10 @@ float SAB_harmonizer_dsp_process(SAB_harmonizer_dsp_tst *s, float x)
         if (q >= 1) q -= 1;
         weight = 1.0f - fabsf(2.0f*p - 1.0f);
         gain_target = v < s->voice_count ? 1.0f/(float)s->voice_count : 0;
-        s->voice_gain[v] += 0.002f * (gain_target - s->voice_gain[v]);
-        wet += s->voice_gain[v] * (weight * read_delay(s,16+s->span*p)
-             + (1-weight) * read_delay(s,16+s->span*q));
+        s->voice_gain[v] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (gain_target - s->voice_gain[v]);
+        wet += s->voice_gain[v] * (weight * read_delay(s,SAB_EFFECT_SAMPLES_FROM_48K(16)+s->span*p)
+             + (1-weight) * read_delay(s,SAB_EFFECT_SAMPLES_FROM_48K(16)+s->span*q));
     }
-    s->write = (s->write + 1) & 2047u;
+    s->write = (s->write + 1) & (SAB_HARMONIZER_RING_SIZE - 1U);
     return s->volume * ((1-s->mix)*x + s->mix*s->gate*wet);
 }

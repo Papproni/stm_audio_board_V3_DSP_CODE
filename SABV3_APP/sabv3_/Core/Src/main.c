@@ -52,6 +52,7 @@
 #include "SAB_fx_manager.h"
 #include "sdram_memory_handler.h"
 #include "sab_cdc_handler.h"
+#include "SAB_biquad.h"
 #include "usbd_audio_if.h"
 
 // SAB specifics------END----
@@ -104,8 +105,9 @@ void PeriphCommonClock_Config(void);
 
 volatile uint8_t 			ADC_HALF_COMPLETE_FLAG = 0;
 volatile uint8_t 			DAC_HALF_COMPLETE_FLAG = 0;
-uint32_t input_i2s_buffer_au32[16];
-uint32_t output_i2s_buffer_au32[16];
+/* Each half is a dedicated Cortex-M7 D-cache line. */
+__ALIGNED(32) uint32_t input_i2s_buffer_au32[16];
+__ALIGNED(32) uint32_t output_i2s_buffer_au32[16];
 
 SAB_IO_HADRWARE_BUFFERS effects_io_port;
 
@@ -115,7 +117,7 @@ void HAL_SAI_TxCpltCallback(SAI_HandleTypeDef *hsai){
 	output_i2s_buffer_au32[8+OUT2_DAC_NUM] = effects_io_port.out2_i32>>8;
 	output_i2s_buffer_au32[8+OUT3_DAC_NUM] = effects_io_port.out3_i32>>8;
 	output_i2s_buffer_au32[8+OUT4_DAC_NUM] = effects_io_port.out4_i32>>8;
-  SCB_CleanDCache_by_Addr(output_i2s_buffer_au32, sizeof(output_i2s_buffer_au32)/2);
+  SCB_CleanDCache_by_Addr(&output_i2s_buffer_au32[8], sizeof(output_i2s_buffer_au32)/2);
 }
 void HAL_SAI_TxHalfCpltCallback(SAI_HandleTypeDef *hsai){
 	DAC_HALF_COMPLETE_FLAG = 1;
@@ -123,7 +125,7 @@ void HAL_SAI_TxHalfCpltCallback(SAI_HandleTypeDef *hsai){
 	output_i2s_buffer_au32[OUT2_DAC_NUM] = effects_io_port.out2_i32>>8;
 	output_i2s_buffer_au32[OUT3_DAC_NUM] = effects_io_port.out3_i32>>8;
 	output_i2s_buffer_au32[OUT4_DAC_NUM] = effects_io_port.out4_i32>>8;
-  SCB_CleanDCache_by_Addr(&output_i2s_buffer_au32[8], sizeof(output_i2s_buffer_au32)/2);
+  SCB_CleanDCache_by_Addr(output_i2s_buffer_au32, sizeof(output_i2s_buffer_au32)/2);
 }
 
 volatile uint8_t 			ADC_READY_FLAG = 0;
@@ -131,7 +133,7 @@ volatile uint8_t 			ADC_READY_FLAG = 0;
 void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef *hsai){
 	ADC_HALF_COMPLETE_FLAG = 0;
 	ADC_READY_FLAG = 1;
-  SCB_InvalidateDCache_by_Addr(input_i2s_buffer_au32, sizeof(input_i2s_buffer_au32)/2);
+  SCB_InvalidateDCache_by_Addr(&input_i2s_buffer_au32[8], sizeof(input_i2s_buffer_au32)/2);
 	effects_io_port.in1_i32 = input_i2s_buffer_au32[8+IN1_ADC_NUM]<<8;
 	effects_io_port.in2_i32 = input_i2s_buffer_au32[8+IN2_ADC_NUM]<<8;
 	effects_io_port.in3_i32 = input_i2s_buffer_au32[8+IN3_ADC_NUM]<<8;
@@ -141,7 +143,7 @@ void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef *hsai){
 	ADC_HALF_COMPLETE_FLAG = 1;
 	ADC_READY_FLAG = 1;
 
-  	SCB_InvalidateDCache_by_Addr(&input_i2s_buffer_au32[8], sizeof(input_i2s_buffer_au32)/2);
+  SCB_InvalidateDCache_by_Addr(input_i2s_buffer_au32, sizeof(input_i2s_buffer_au32)/2);
 	effects_io_port.in1_i32 = input_i2s_buffer_au32[IN1_ADC_NUM]<<8;
 	effects_io_port.in2_i32 = input_i2s_buffer_au32[IN2_ADC_NUM]<<8;
 	effects_io_port.in3_i32 = input_i2s_buffer_au32[IN3_ADC_NUM]<<8;
@@ -173,7 +175,7 @@ static volatile uint32_t fx_min_cycles = 0xFFFFFFFFu;
 static volatile uint32_t fx_max_cycles = 0u;
 
 /* Headroom gauge, updated once per sample in the main loop. Each sample has a
- * cycle budget (FX_BLOCK_BUDGET_CYCLES = 11458: 1/48000 s @ 550 MHz). One SAI
+ * cycle budget of 550 MHz divided by the configured sample rate. One SAI
  * sample arrives per DMA completion and the FX pass computes all four input
  * channels for that single sample, so its real-time ceiling is one sample period.
  * tc is the cycles that per-sample FX pass used. fx_ema_cycles is a short moving
@@ -184,7 +186,14 @@ static volatile uint32_t fx_max_cycles = 0u;
  *                     average cost reaches the budget, i.e. sustained overrun)
  * GET_CPULOAD returns it in the "avg" slot; the host divides by the budget for a
  * 0..100% bar (full = lots of headroom, empty = pegged/overloaded). */
-#define FX_BLOCK_BUDGET_CYCLES 11458u
+#define FX_BLOCK_BUDGET_CYCLES SAB_EFFECT_CPU_CYCLES_PER_SAMPLE
+
+/* Keep the USB transport at its advertised 48 kHz. */
+#if SAB_EFFECT_SAMPLE_RATE_HZ > 48000U
+#define USB_CAPTURE_DIVIDER (SAB_EFFECT_SAMPLE_RATE_HZ / 48000U)
+static SAB_biquad_tst usb_decimator[2];
+static uint8_t usb_sample_phase;
+#endif
 #define FX_EMA_DIV 8u
 static volatile uint32_t fx_ema_cycles = 0;   /* smoothed per-sample cost */
 static volatile int32_t  cpu_headroom = 0;    /* budget - ema, clamped [0, budget] */
@@ -455,8 +464,17 @@ int main(void)
 	HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t*)output_i2s_buffer_au32, 	16);
 	HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t*)input_i2s_buffer_au32, 	16);
 
-  // // init CODEC
-	ad1939_init(&hspi1);
+  /* Retry transient SPI/PLL startup failures; keep USB control available
+   * for recovery if the codec never initializes. */
+  for (unsigned attempt = 0; attempt < 3U; ++attempt) {
+    HAL_IWDG_Refresh(&hiwdg1);
+    ad1939_init_result = ad1939_init(&hspi1);
+    if (ad1939_init_result == 0) break;
+  }
+  #if SAB_EFFECT_SAMPLE_RATE_HZ > 48000U
+    SAB_biquad_set_lpf(&usb_decimator[0], SAB_EFFECT_SAMPLE_RATE_HZ, 18000.0f, 0.5411961f);
+    SAB_biquad_set_lpf(&usb_decimator[1], SAB_EFFECT_SAMPLE_RATE_HZ, 18000.0f, 1.3065630f);
+  #endif
 	init_intercom(&intercom_st, 0x10,&hi2c4);
 
   /* USER CODE END 2 */
@@ -514,8 +532,17 @@ int main(void)
 	 	  		  ADC_READY_FLAG = 0;
 	 	  	 	    fx_start_cycles = DWT->CYCCNT;
     SAB_fx_manager_process(&SAB_fx_manager_st);
-    /* Record the guitar ADC input before the effects-chain routing. */
+#if SAB_EFFECT_SAMPLE_RATE_HZ > 48000U
+    float capture = SAB_biquad_process(&usb_decimator[0], (float)effects_io_port.out4_i32);
+    capture = SAB_biquad_process(&usb_decimator[1], capture);
+    if (++usb_sample_phase == USB_CAPTURE_DIVIDER) {
+        usb_sample_phase = 0U;
+        capture = fminf(2147483520.0f, fmaxf(-2147483648.0f, capture));
+        USBD_AudioIF_CaptureTick((int32_t)capture);
+    }
+#else
     USBD_AudioIF_CaptureTick(effects_io_port.out4_i32);
+#endif
     fx_end_cycles = DWT->CYCCNT;
     {
         uint32_t tc = fx_end_cycles - fx_start_cycles;
@@ -642,7 +669,7 @@ void PeriphCommonClock_Config(void)
   PeriphClkInitStruct.PLL3.PLL3R = 2;
   PeriphClkInitStruct.PLL3.PLL3RGE = RCC_PLL3VCIRANGE_2;
   PeriphClkInitStruct.PLL3.PLL3VCOSEL = RCC_PLL3VCOWIDE;
-  PeriphClkInitStruct.PLL3.PLL3FRACN = 2950;
+  PeriphClkInitStruct.PLL3.PLL3FRACN = 2346; /* 13-bit fraction: PLL3P ~= 98.304 MHz, SAI FS ~= 48 kHz. */
   PeriphClkInitStruct.Sai1ClockSelection = RCC_SAI1CLKSOURCE_PLL3;
   PeriphClkInitStruct.Spi123ClockSelection = RCC_SPI123CLKSOURCE_PLL3;
   if (HAL_RCCEx_PeriphCLKConfig(&PeriphClkInitStruct) != HAL_OK)

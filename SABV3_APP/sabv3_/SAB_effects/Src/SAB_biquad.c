@@ -101,9 +101,29 @@ void SAB_biquad_coeffs_legacy(float out[5], SAB_biquad_type_ten type,
     coeffs_at_omega(out, type, omega, q, 0.0f);
 }
 
+void SAB_biquad_retarget(float out[5], const float in[5], float from_fs, float to_fs)
+{
+    if (from_fs == to_fs) {
+        for (unsigned i = 0; i < 5; ++i) out[i] = in[i];
+        return;
+    }
+    /* Old z^-1 = (r + new z^-1) / (1 + r * new z^-1). Use double
+     * at init to avoid cancellation for poles close to DC. */
+    const double r = ((double)from_fs - to_fs) / ((double)from_fs + to_fs);
+    const double rr = r * r;
+    const double b0 = in[0], b1 = in[1], b2 = in[2];
+    const double a1 = -in[3], a2 = -in[4];
+    const double norm = 1.0 + a1 * r + a2 * rr;
+    out[0] = (float)((b0 + b1 * r + b2 * rr) / norm);
+    out[1] = (float)((2.0 * r * (b0 + b2) + b1 * (1.0 + rr)) / norm);
+    out[2] = (float)((b0 * rr + b1 * r + b2) / norm);
+    out[3] = (float)(-(2.0 * r * (1.0 + a2) + a1 * (1.0 + rr)) / norm);
+    out[4] = (float)(-(rr + a1 * r + a2) / norm);
+}
+
 void SAB_biquad_octave_sub_coeffs(float out[5])
 {
-    const float omega = (float)(2.0f * 3.14 * 3000.0f / 48000);
+    const float omega = (float)(2.0f * 3.14 * 3000.0f / 48000.0f);
     const float alpha = sinf(omega) / (2.0f * 3.0f);
     const float c = cosf(omega);
     /* These double denominators and the b1 precedence are intentional. */
@@ -112,6 +132,7 @@ void SAB_biquad_octave_sub_coeffs(float out[5])
     out[2] = (float)((1.0f - c) / 2.0f / (1.0 + alpha));
     out[3] = -(float)(-2.0f * c / (1.0 + alpha));
     out[4] = -(float)((1.0f - alpha) / (1.0 + alpha));
+
 }
 
 static void set_scalar(SAB_biquad_tst *f, SAB_biquad_type_ten type,

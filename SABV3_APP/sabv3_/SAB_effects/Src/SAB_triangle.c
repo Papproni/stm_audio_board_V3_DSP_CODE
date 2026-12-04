@@ -1,10 +1,13 @@
 #include "SAB_triangle.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include <math.h>
 #include <stddef.h>
 #include <string.h>
 
-#define TRIANGLE_SAMPLE_RATE 48000.0f
-#define TRIANGLE_DETECTOR_RATE 4000.0f
+#define TRIANGLE_SAMPLE_RATE ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
+#define TRIANGLE_DETECTOR_RATE 4000U
 #define TRIANGLE_INT32_SCALE 2147483648.0f
 #define TRIANGLE_INT32_MAX 2147483520.0f
 #define TRIANGLE_PI 3.14159265358979323846f
@@ -270,7 +273,7 @@ float SAB_triangle_process(SAB_triangle_tst *self, float input)
 
     float detector = SAB_biquad_process(&self->detector_lpf[0], normalized);
     detector = SAB_biquad_process(&self->detector_lpf[1], detector);
-    if (++self->decimator >= 12U) {
+    if (++self->decimator >= SAB_EFFECT_SAMPLE_RATE_HZ / TRIANGLE_DETECTOR_RATE) {
         self->decimator = 0U;
         self->input_ring[self->ring_write] = detector;
         self->ring_write = (self->ring_write + 1U) & TRIANGLE_FFT_MASK;
@@ -298,8 +301,8 @@ float SAB_triangle_process(SAB_triangle_tst *self, float input)
             if (self->voice_frequency[voice] <= 0.0f)
                 self->voice_frequency[voice] = target;
             else
-                self->voice_frequency[voice] += 0.002f * (target - self->voice_frequency[voice]);
-            self->voice_gain[voice] += 0.002f * (1.0f - self->voice_gain[voice]);
+                self->voice_frequency[voice] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (target - self->voice_frequency[voice]);
+            self->voice_gain[voice] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (1.0f - self->voice_gain[voice]);
             ++active;
         } else {
             self->voice_gain[voice] *= 0.9995f;

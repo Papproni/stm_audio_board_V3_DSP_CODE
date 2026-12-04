@@ -1,11 +1,16 @@
 #ifndef SAB_HARMONIZER_DSP_H
 #define SAB_HARMONIZER_DSP_H
 #include "SAB_biquad.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
+
+#define SAB_HARMONIZER_RING_SIZE SAB_EFFECT_SAMPLES_FROM_48K(2048U)
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-/* Fixed 48 kHz, normalized approximately [-1,1], monophonic only.
+/* Native effect rate, normalized approximately [-1,1], monophonic only.
  * All buffers belong to the instance; no allocator or SDRAM pool required.
  * Controls are non-atomic: configure and process must be externally serialized.
  * Public observations: ratios are targets, midi_note is last stable source note,
@@ -20,7 +25,7 @@ typedef struct {
     /* Instrumentation: max eight snapshot copies/difference MACs per callback;
      * other stages perform one scalar CMND/search/finalization step each. */
     unsigned analysis_ops_last, analysis_ops_max, completed_frames;
-    float audio[2048], detector[256], frame[160], difference[65], cmnd[65];
+    float audio[SAB_HARMONIZER_RING_SIZE], detector[256], frame[160], difference[65], cmnd[65];
     SAB_biquad_tst lowpass[2];
     float phase[2], current_ratio[2], voice_gain[2];
     float span, target_span, mix, target_mix, volume, target_volume;

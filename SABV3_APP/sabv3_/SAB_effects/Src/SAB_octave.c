@@ -6,9 +6,12 @@
  */
 
 #include "SAB_octave.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_biquad.h"
 // FILTER values are from audiotest4_ERB_PS2_naive2 matlab script
- // filter coefficients fs=48000khz
+ // Reference filter coefficients at 48 kHz.
 
 static const float32_t subbandfilter_a1[numberofsubbands]={
  		-1.99945743773269,
@@ -254,6 +257,37 @@ static void set_volumes(struct octave_effects_st* self){
 
 
 // SUBBAND FILTER FUNCTION - DIRECT FORM 2 - normalfunction exectime: ~6us
+/* Shared immutable-after-init bank; the original MATLAB tables are the
+ * 48 kHz reference. Octave instances initialize on the main thread. */
+#if SAB_EFFECT_SAMPLE_RATE_HZ != SAB_EFFECT_REFERENCE_RATE_HZ
+static float32_t subband_a1[numberofsubbands], subband_a2[numberofsubbands];
+static float32_t subband_b0[numberofsubbands], subband_b1[numberofsubbands], subband_b2[numberofsubbands];
+
+static void init_subband_rate(void)
+{
+    static uint8_t initialized;
+    if (initialized) return;
+    for (unsigned i = 0; i < numberofsubbands; ++i) {
+        const float in[5] = {subbandfilter_b0[i], subbandfilter_b1[i], subbandfilter_b2[i],
+                             -subbandfilter_a1[i], -subbandfilter_a2[i]};
+        float out[5];
+        SAB_biquad_retarget(out, in, SAB_EFFECT_REFERENCE_RATE_HZ, SAB_EFFECT_SAMPLE_RATE_HZ);
+        subband_b0[i] = out[0];
+        subband_b1[i] = out[1];
+        subband_b2[i] = out[2];
+        subband_a1[i] = -out[3];
+        subband_a2[i] = -out[4];
+    }
+    initialized = 1U;
+}
+#else
+#define subband_a1 subbandfilter_a1
+#define subband_a2 subbandfilter_a2
+#define subband_b0 subbandfilter_b0
+#define subband_b1 subbandfilter_b1
+#define subband_b2 subbandfilter_b2
+#endif
+
 static inline void subbandfilter_calculation(struct octave_effects_st* self){
   float32_t input_f32=self->input_f32;
   // set d[n], d[n-1], d[n-2]
@@ -268,9 +302,9 @@ static inline void subbandfilter_calculation(struct octave_effects_st* self){
   self->subbandfilter_dn1[0] = self->subbandfilter_dn[0];
   self->subbandfilter_dn[0] = input_f32;
   // A1 = a1*y[n-1]
-  arm_mult_f32(subbandfilter_a1, self->subbandfilter_yn1, self->subbandfilter_A1, numberofsubbands);
+  arm_mult_f32(subband_a1, self->subbandfilter_yn1, self->subbandfilter_A1, numberofsubbands);
   // A2 = a2*y[n-2]
-  arm_mult_f32(subbandfilter_a2, self->subbandfilter_yn2, self->subbandfilter_A2, numberofsubbands);
+  arm_mult_f32(subband_a2, self->subbandfilter_yn2, self->subbandfilter_A2, numberofsubbands);
 
   // A = A1+A2
   arm_add_f32(self->subbandfilter_A1, self->subbandfilter_A2, self->subbandfilter_A, numberofsubbands);
@@ -279,16 +313,16 @@ static inline void subbandfilter_calculation(struct octave_effects_st* self){
 
   // B1 = b1*x[n-1]
 //   arm_mult_f32(subbandfilter_b1, self->subbandfilter_dn1, self->subbandfilter_B1, numberofsubbands);
-  arm_scale_f32(subbandfilter_b1,self->subbandfilter_dn1[0],self->subbandfilter_B1,numberofsubbands);
+  arm_scale_f32(subband_b1,self->subbandfilter_dn1[0],self->subbandfilter_B1,numberofsubbands);
   // B2 = b2*x[n-2]
 //   arm_mult_f32(subbandfilter_b2, self->subbandfilter_dn2, self->subbandfilter_B2, numberofsubbands);
-  arm_scale_f32(subbandfilter_b2,self->subbandfilter_dn2[0],self->subbandfilter_B2,numberofsubbands);
+  arm_scale_f32(subband_b2,self->subbandfilter_dn2[0],self->subbandfilter_B2,numberofsubbands);
   // B1+B2
   arm_add_f32(self->subbandfilter_B1, self->subbandfilter_B2, self->subbandfilter_B, numberofsubbands);
 
   // B0 = b0*x[n]
 //   arm_mult_f32(subbandfilter_b0, self->subbandfilter_dn, self->subbandfilter_B0, numberofsubbands);
-  arm_scale_f32(subbandfilter_b0,input_f32,self->subbandfilter_B0,numberofsubbands);
+  arm_scale_f32(subband_b0,input_f32,self->subbandfilter_B0,numberofsubbands);
 
   // y=B0+B1+B2
   arm_add_f32(self->subbandfilter_B, self->subbandfilter_B0, self->subbandfilter_B, numberofsubbands);
@@ -357,8 +391,13 @@ static int32_t callback_octave_effect(struct octave_effects_st* self,int32_t inp
 /* At 48 kHz the sustain shifter can read tens of milliseconds behind a
  * new pick. Read that attack at half speed from the same ring, without
  * a monophonic note detector or a dry-signal shortcut. */
-enum { SUB_PREROLL = 24, SUB_DECLICK = 192, SUB_REARM = 1680,
-       SUB_HOLD = 2880, SUB_FADE = 1920, SUB_END = SUB_HOLD + SUB_FADE };
+enum { SUB_PREROLL = SAB_EFFECT_SAMPLES_FROM_48K(24),
+       SUB_DECLICK = SAB_EFFECT_SAMPLES_FROM_48K(192), SUB_REARM = SAB_EFFECT_SAMPLES_FROM_48K(1680),
+       SUB_HOLD = SAB_EFFECT_SAMPLES_FROM_48K(2880), SUB_FADE = SAB_EFFECT_SAMPLES_FROM_48K(1920),
+       SUB_END = SUB_HOLD + SUB_FADE };
+#define OCTAVE_RING_SAMPLES SAB_EFFECT_SAMPLES_FROM_48K(5000)
+_Static_assert(OCTAVE_RING_SAMPLES <= sizeof(((octave_effects_tst *)0)->Buf) / sizeof(float32_t),
+               "Octave ring exceeds the existing allocation");
 
 static float sub_attack(octave_effects_tst *self, float sample, float sustain)
 {
@@ -370,12 +409,12 @@ static float sub_attack(octave_effects_tst *self, float sample, float sustain)
     self->sub_last_delta = delta;
     float edge_level = fabsf(edge);
     int pick_edge = edge_level > 3.0f * self->sub_edge_peak + 8192.0f;
-    self->sub_edge_peak = fmaxf(edge_level, 0.999f * self->sub_edge_peak);
+    self->sub_edge_peak = fmaxf(edge_level, (1.0f - 0.001f * SAB_EFFECT_LEGACY_RATE_RATIO) * self->sub_edge_peak);
     float level = fabsf(sample);
     /* Peak follower with a slow enough release to bridge bass zero crossings. */
     self->sub_fast_env += (level - self->sub_fast_env) *
-        (level > self->sub_fast_env ? 0.06f : 0.002f);
-    self->sub_slow_env += 0.0007f * (self->sub_fast_env - self->sub_slow_env);
+        ((level > self->sub_fast_env ? 0.06f : 0.002f) * SAB_EFFECT_LEGACY_RATE_RATIO);
+    self->sub_slow_env += (0.0007f * SAB_EFFECT_LEGACY_RATE_RATIO) * (self->sub_fast_env - self->sub_slow_env);
     if (self->sub_fast_env < 1.15f * self->sub_slow_env + 1.0f)
         self->sub_armed = 1;
     if (self->sub_armed && self->sub_attack_age >= SUB_REARM &&
@@ -515,7 +554,11 @@ void SAB_octave_init(octave_effects_tst* self){
     add_parameter(&self->intercom_parameters_aun[11],"NONE",PARAM_TYPE_UNUSED,69);
 	
 	// SETUP DATA FOR GUI END ------------------------------
-	memcpy(self->highpass_iir_50hz_coeffs, SAB_biquad_octave_hp50, sizeof(self->highpass_iir_50hz_coeffs));
+	#if SAB_EFFECT_SAMPLE_RATE_HZ != SAB_EFFECT_REFERENCE_RATE_HZ
+    init_subband_rate();
+#endif
+    SAB_biquad_retarget(self->highpass_iir_50hz_coeffs, SAB_biquad_octave_hp50,
+        SAB_EFFECT_REFERENCE_RATE_HZ, SAB_EFFECT_SAMPLE_RATE_HZ);
 	arm_biquad_cascade_df2T_init_f32(&self->highpass_iir_50hz, 1, (float32_t*)self->highpass_iir_50hz_coeffs, (float32_t*)self->highpass_state);
 	arm_biquad_cascade_df2T_init_f32(&self->highpass_iir_50hz_octave2, 1, (float32_t*)self->highpass_iir_50hz_coeffs, (float32_t*)self->highpass_state_octave2);
 	// assign function pointers
@@ -538,13 +581,15 @@ void SAB_octave_init(octave_effects_tst* self){
 	self->subbandfilter_dn[0]		=	0;
 	// Preserve the existing octave voicing, including its legacy b1 formula.
 	SAB_biquad_octave_sub_coeffs(self->biquad_filter_for_sub_coeffs_af32);
+	    SAB_biquad_retarget(self->biquad_filter_for_sub_coeffs_af32,
+	        self->biquad_filter_for_sub_coeffs_af32, SAB_EFFECT_REFERENCE_RATE_HZ, SAB_EFFECT_SAMPLE_RATE_HZ);
 	
 	// SUB
 	arm_biquad_cascade_df2T_init_f32(&self->biquad_filter_for_sub, 1, (float32_t*)&self->biquad_filter_for_sub_coeffs_af32, (float32_t*)&self->biquad_filter_for_sub_states_af32);
 
 	memset(self->biquad_filter_for_sub_states_af32, 0, sizeof(self->biquad_filter_for_sub_states_af32));
 	self->Shift = 0.5;
-	self->BufSize = 5000;
+	self->BufSize = OCTAVE_RING_SAMPLES;
 	memset(self->Buf, 0, self->BufSize * sizeof(self->Buf[0]));
 	self->sub_fast_env = self->sub_slow_env = self->sub_attack_offset = 0.0f;
 	self->sub_last_input = self->sub_last_delta = self->sub_edge_peak = 0.0f;
@@ -552,7 +597,7 @@ void SAB_octave_init(octave_effects_tst* self){
 	self->sub_attack_age = SUB_END;
 	self->sub_attack_start = 0;
 	self->sub_armed = 1;
-	self->Overlap = 2500;
+	self->Overlap = self->BufSize / 2;
 	self->Rd_P = 0;
 	self->WtrP = 0;
 	self->CrossFade = 0;
