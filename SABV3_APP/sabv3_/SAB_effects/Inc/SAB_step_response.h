@@ -14,6 +14,12 @@ typedef enum {
 } cab_preset_t;
 
 #define SAB_CAB_FILTERS 8
+/* Internal headroom after the In pot: the bass-resonance peaks make a hot
+ * upstream (distorted) signal exceed full scale inside the filter chain, and
+ * the final guard used to hard-chop it. Gain staging keeps the chain linear
+ * below the saturator knee; unity In/Out is ~-3.6 dB quieter than the old
+ * clipping behaviour by design. */
+#define CAB_HEADROOM 0.65f
 
 typedef struct {
     void (*init)(void*);

@@ -60,28 +60,11 @@ typedef struct octave_effects_st{
 	// create a filter to let only the AC signals to pass to the output
 	arm_biquad_cascade_df2T_instance_f32 highpass_iir_50hz_octave_1_up_st;
 	arm_biquad_cascade_df2T_instance_f32 highpass_iir_50hz_octave_1_down_st;
-	float32_t subbandfilter_output[numberofsubbands];
-	// saved states
-	// x[n] , X[n-1], X[n-2]
-	float32_t subbandfilter_dn[1];
-	float32_t subbandfilter_dn1[1];
-	float32_t subbandfilter_dn2[1];
-	// Y[n-1] , Y[n-2]
-	float32_t subbandfilter_yn1[numberofsubbands];
-	float32_t subbandfilter_yn2[numberofsubbands];
-
-	 float32_t subbandfilter_A1[numberofsubbands];
-	 float32_t subbandfilter_A2[numberofsubbands];
-	 float32_t subbandfilter_A[numberofsubbands];
-
-	 float32_t subbandfilter_B0[numberofsubbands];
-	 float32_t subbandfilter_B1[numberofsubbands];
-	 float32_t subbandfilter_B2[numberofsubbands];
-	 float32_t subbandfilter_B[numberofsubbands];
-	
-		// usefull filters
-	float32_t subband_ones[numberofsubbands];
-	float32_t subband_absolute_value[numberofsubbands];
+    /* Shared input history and separate feedback history for each band. */
+    float32_t subbandfilter_dn[1];
+    float32_t subbandfilter_dn1[1];
+    float32_t subbandfilter_yn1[numberofsubbands];
+    float32_t subbandfilter_yn2[numberofsubbands];
 	float32_t octave1_up_1;
 	float32_t octave1_up_filtered;
 	// octave Filter

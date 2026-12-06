@@ -1,14 +1,17 @@
 /* Circuit-informed 2203 preamp plus lightweight power stage; no cabinet. */
 #include "SAB_jcm800.h"
+#include "SAB_fx_block.h"
+#include "dsp/filtering_functions.h"
+
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
 #include <stddef.h>
 #include <string.h>
 #include <math.h>
+#include "SAB_tanh_lookup.h"
 #define JCM800_SAMPLE_RATE ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 
-#define JCM800_SCALE 2147483648.0f
 /* The codec wrapper represents about 2 V peak as full-scale Q31. */
 #define JCM800_OUTPUT_GAIN 0.5f
 
@@ -32,20 +35,23 @@ static float slew(float x,float target,float amount)
      * Snap within a relative window wider than that accumulation floor. */
     return fabsf(x-target)<1e-5f*(1+fabsf(target))?target:x;
 }
+
 /* Lightweight triode-like shapers at the native effect rate. The cold
  * clipper is asymmetric; this is a tone approximation, not a load-line solve. */
 static float tube_shape(unsigned stage,float x)
 {
     /* Lower the saturation knees while preserving each stage's small-signal
      * slope, so overdrive begins earlier without adding clean gain. */
-    if(stage==0U) return 60.0f*tanhf((55.0f/60.0f)*bounded(x,-32.0f,32.0f));
+    if(stage==0U) return 60.0f*SAB_tanh_lookup((55.0f/60.0f)*bounded(x,-32.0f,32.0f));
     if(stage==1U) {
         const float bias=0.35f;
         const float drive=1.0f; /* retains about 7.1 V/V small-signal slope */
-        const float offset=0.33637554f; /* tanh(drive*bias), precomputed */
-        return 8.0f*(tanhf(drive*(bounded(x,-32.0f,32.0f)+bias))-offset);
+        /* Table-interpolated tanh at the bias, preserving zero output at rest. */
+        const float offset=0.336374432f;
+        const float arg = drive*(bounded(x,-32.0f,32.0f)+bias);
+        return 8.0f*(SAB_tanh_lookup(arg)-offset);
     }
-    return 62.0f*tanhf((43.0f/62.0f)*bounded(x,-32.0f,32.0f));
+    return 62.0f*SAB_tanh_lookup((43.0f/62.0f)*bounded(x,-32.0f,32.0f));
 }
 
 static float aa_tube_shape(float input, const void *context)
@@ -57,7 +63,7 @@ static float aa_tube_shape(float input, const void *context)
 static float aa_output_limiter(float input, const void *context)
 {
     (void)context;
-    return 1.25f*tanhf(0.8f*input);
+    return 1.25f*SAB_tanh_lookup(0.8f*input);
 }
 
 static double contact(double r) { return r<1.0?1.0:r; }
@@ -208,48 +214,86 @@ void SAB_jcm800_init(SAB_jcm800_tst *self)
 
 }
 
-float SAB_jcm800_process(SAB_jcm800_tst *s,float input)
+static void jcm800_biquad_block(SAB_biquad_tst *filter, float *samples, unsigned count)
 {
-    if((s->control_tick++ & 31U)==0) read_controls(s);
-    s->master=slew(s->master,s->master_target,0.004f);
-    s->level=slew(s->level,s->level_target,0.004f);
-    s->low=slew(s->low,s->low_target,0.004f);
-    /* Normalize BEFORE bounding so FLT_MAX cannot overflow the tube chain.
-     * Bad upstream samples become silence, without poisoning recursive state. */
-    float x=isfinite(input)?bounded(input/JCM800_SCALE,-8,8):0;
-    /* Codec DC protection before the high-gain nonlinear chain: otherwise
-     * constant offsets excite float anti-imaging limit cycles at full gain. */
-    x-=lp(x,&s->input_dc_z,s->dc_g);
-    const float raw=2.0f*x;
-    float v=lp(raw,&s->input_z,s->input_g);
-    v-=0.609f*lp(v,&s->cathode_z,s->cathode_g);
-    const unsigned stage0=0U, stage1=1U, stage2=2U;
-    v=SAB_aa_stage_process(&s->nonlinear_aa[0],v,aa_tube_shape,&stage0);
-    v=lp(v,&s->plate_z,s->plate_g);
-    v-=lp(v,&s->coupling_z[0],s->coupling_g[0]);
-    v+=s->low*(raw-v); /* LOW jack bypasses V1a and C3. */
-    v=SAB_biquad_process(&s->gain_network,v);
-    v=SAB_aa_stage_process(&s->nonlinear_aa[1],v,aa_tube_shape,&stage1); /* Cold clipper. */
-    v-=lp(v,&s->coupling_z[1],s->coupling_g[1]);
-    v=SAB_biquad_process(&s->interstage,v);
-    v=SAB_aa_stage_process(&s->nonlinear_aa[2],v,aa_tube_shape,&stage2);
-    v=stack_process(s,0.97f*v);
-    /* MAST drives a compact push-pull output-stage approximation. The
-     * presence shelf and envelope sag remain before that stage; LEVL is the
-     * post-amplifier output trim. Cabinet response is a separate effect. */
-    v*=s->master;
-    float presence_low=lp(v,&s->presence_z,s->presence_g);
-    v=presence_low+s->presence_gain*(v-presence_low);
-    float demand=fabsf(v);
-    s->sag+=(demand>s->sag?s->sag_attack:s->sag_release)*(demand-s->sag);
-    v/=1.0f+0.15f*s->sag;
-    v=SAB_aa_stage_process(&s->nonlinear_aa[3],v,aa_output_limiter,NULL);
-    v-=lp(v,&s->dc_z,s->dc_g);
-    v*=s->level*JCM800_OUTPUT_GAIN;
-    /* Endpoint snaps prevent float smoothing stalls. Keep running states so
-     * unmuting does not revive a frozen overload tail. */
-    if(s->smooth[0]==0 || s->master==0 || s->level==0) v=0;
-    if(fabsf(v)>0.99f) { s->guard_hits++; v=bounded(v,-0.99f,0.99f); }
-    return v*JCM800_SCALE;
+    /* SAB stores subtractive feedback; CMSIS uses additive feedback. */
+    const float coeffs[5] = {filter->b0, filter->b1, filter->b2, -filter->a1, -filter->a2};
+    float history[2] = {filter->z1, filter->z2};
+    const arm_biquad_cascade_df2T_instance_f32 cascade = {1U, history, coeffs};
+    arm_biquad_cascade_df2T_f32(&cascade, samples, samples, count);
+    filter->z1 = history[0];
+    filter->z2 = history[1];
+}
+
+void SAB_jcm800_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_jcm800_tst *s = state;
+    const unsigned stage0 = 0U, stage1 = 1U, stage2 = 2U;
+    for (unsigned base = 0; base < count;) {
+        /* Stop at control updates: the gain and tone networks may change
+         * there. Keep each independent stage's history in sample order. */
+        const unsigned tick = s->control_tick++ & 31U;
+        if (tick == 0U) read_controls(s);
+        unsigned n = 32U - tick;
+        if (n > count - base) n = count - base;
+        if (n > SAB_EFFECT_MAX_BLOCK_SAMPLES) n = SAB_EFFECT_MAX_BLOCK_SAMPLES;
+        s->control_tick += n - 1U;
+        float interstage[SAB_EFFECT_MAX_BLOCK_SAMPLES];
+        for (unsigned frame = 0; frame < n; ++frame) {
+            const float input = block_in[base + frame];
+            s->low = slew(s->low, s->low_target, 0.004f);
+            /* Normalize BEFORE bounding so FLT_MAX cannot overflow the tube chain.
+             * Bad upstream samples become silence, without poisoning recursive state. */
+            float x=isfinite(input)?bounded(input,-8,8):0;
+            /* Codec DC protection before the high-gain nonlinear chain: otherwise
+             * constant offsets excite float anti-imaging limit cycles at full gain. */
+            x-=lp(x,&s->input_dc_z,s->dc_g);
+            const float raw=2.0f*x;
+            float v=lp(raw,&s->input_z,s->input_g);
+            v-=0.609f*lp(v,&s->cathode_z,s->cathode_g);
+            v=SAB_aa_stage_process(&s->nonlinear_aa[0],v,aa_tube_shape,&stage0);
+            v=lp(v,&s->plate_z,s->plate_g);
+            v-=lp(v,&s->coupling_z[0],s->coupling_g[0]);
+            v+=s->low*(raw-v); /* LOW jack bypasses V1a and C3. */
+            interstage[frame] = v;
+        }
+        jcm800_biquad_block(&s->gain_network, interstage, n);
+        for (unsigned frame = 0; frame < n; ++frame) {
+            float v=SAB_aa_stage_process(&s->nonlinear_aa[1],interstage[frame],aa_tube_shape,&stage1); /* Cold clipper. */
+            v-=lp(v,&s->coupling_z[1],s->coupling_g[1]);
+            interstage[frame] = v;
+        }
+        jcm800_biquad_block(&s->interstage, interstage, n);
+        for (unsigned frame = 0; frame < n; ++frame) {
+            float v = interstage[frame];
+            s->master = slew(s->master, s->master_target, 0.004f);
+            s->level = slew(s->level, s->level_target, 0.004f);
+            v=SAB_aa_stage_process(&s->nonlinear_aa[2],v,aa_tube_shape,&stage2);
+            v=stack_process(s,0.97f*v);
+            /* MAST drives a compact push-pull output-stage approximation. The
+             * presence shelf and envelope sag remain before that stage; LEVL is the
+             * post-amplifier output trim. Cabinet response is a separate effect. */
+            v*=s->master;
+            float presence_low=lp(v,&s->presence_z,s->presence_g);
+            v=presence_low+s->presence_gain*(v-presence_low);
+            float demand=fabsf(v);
+            s->sag+=(demand>s->sag?s->sag_attack:s->sag_release)*(demand-s->sag);
+            v/=1.0f+0.15f*s->sag;
+            v=SAB_aa_stage_process(&s->nonlinear_aa[3],v,aa_output_limiter,NULL);
+            v-=lp(v,&s->dc_z,s->dc_g);
+            v*=s->level*JCM800_OUTPUT_GAIN;
+            /* Endpoint snaps prevent float smoothing stalls. Keep running states so
+             * unmuting does not revive a frozen overload tail. */
+            if(s->smooth[0]==0 || s->master==0 || s->level==0) v=0;
+            if(fabsf(v)>0.99f) { s->guard_hits++; v=bounded(v,-0.99f,0.99f); }
+            block_out[base + frame] = v;
+        }
+        base += n;
+    }
+}
+
+float SAB_jcm800_process(SAB_jcm800_tst *s, float input)
+{
+    return SAB_fx_process_pcm_sample(s, SAB_jcm800_process_block, input, SAB_FX_UNIT);
 }
 void SAB_jcm800_delete(SAB_jcm800_tst *self) { (void)self; }

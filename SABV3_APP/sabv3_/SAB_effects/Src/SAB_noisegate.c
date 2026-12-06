@@ -1,4 +1,5 @@
 #include "SAB_noisegate.h"
+#include "SAB_fx_block.h"
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -6,9 +7,8 @@
 #include <stddef.h>
 #include <string.h>
 
-#define GATE_SCALE 2147483648.0f
 /* Largest float below +2^31, safe for the chain's float -> int32 conversion. */
-#define GATE_SAMPLE_LIMIT 2147483520.0f
+#define GATE_SAMPLE_LIMIT (SAB_FX_PCM_POSITIVE_MAX / SAB_FX_PCM_FULL_SCALE)
 #define GATE_PEAK_DECAY (1.0f - (1.0f - 0.9979188352992993f) * SAB_EFFECT_LEGACY_RATE_RATIO)
 #define GATE_CONTROL_SLEW (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)
 
@@ -77,56 +77,65 @@ void SAB_noisegate_init(SAB_noisegate_tst *self)
     self->gain=self->floor;
 }
 
-float SAB_noisegate_process(SAB_noisegate_tst *self,float input)
+void SAB_noisegate_process_block(void *state, const float *block_in, float *block_out, unsigned count)
 {
-    if ((self->control_tick++ & 31U)==0U) update_controls(self,0);
-    /* Slew thresholds and closed attenuation as well as the gain ramp, so
-     * adjusting RANG on a closed gate doesn't create a volume step. */
-    self->open_threshold+=GATE_CONTROL_SLEW*(self->open_target-self->open_threshold);
-    self->close_threshold+=GATE_CONTROL_SLEW*(self->close_target-self->close_threshold);
-    self->floor+=GATE_CONTROL_SLEW*(self->floor_target-self->floor);
-    /* End smoothing exactly: float rounding otherwise stalls just below 1,
-     * so RANG=0 never becomes a genuinely transparent no-reduction setting. */
-    if (fabsf(self->floor_target-self->floor)<1.0e-4f*fmaxf(self->floor_target,1.0e-6f))
-        self->floor=self->floor_target;
-    if (self->floor_target==0.0f && self->floor<1.0e-9f) self->floor=0.0f;
-    const float sample=isfinite(input) ? bounded(input,-GATE_SAMPLE_LIMIT,GATE_SAMPLE_LIMIT) : 0.0f;
-    const float magnitude=fabsf(sample)/GATE_SCALE;
-    /* Instant peak attack preserves detection of the first pick transient;
-     * 10ms detector decay bridges waveform zero crossings. It is independent
-     * of ATCK, which controls the audible opening ramp. */
-    self->envelope=fmaxf(magnitude,self->envelope*GATE_PEAK_DECAY);
-    if (self->envelope<1.0e-12f) self->envelope=0.0f;
-    if (!self->gate_open && self->envelope>=self->open_threshold) self->gate_open=1;
-    if (self->gate_open) {
-        if (self->envelope>=self->close_threshold) self->hold_left=self->hold_samples;
-        else if (self->hold_left>0U) --self->hold_left;
-        else self->gate_open=0;
-    }
-    const uint32_t duration=self->gate_open ? self->attack_samples : self->release_samples;
-    const float target=self->gate_open ? 1.0f : 0.0f;
-    /* Reversals and timing changes start at CURRENT gain position, not zero.
-     * Integer sample counting prevents slow-release floating-point drift. */
-    if (self->ramp_target!=self->gate_open || self->ramp_samples!=duration) {
-        self->ramp_start=self->openness;
-        self->ramp_target=self->gate_open;
-        self->ramp_samples=duration;
-        self->ramp_elapsed=0;
-    }
-    if (self->openness!=target) {
-        ++self->ramp_elapsed;
-        if (self->ramp_elapsed>=duration) self->openness=target;
-        else {
-            const float t=(float)self->ramp_elapsed/(float)duration;
-            self->openness=self->ramp_start+(target-self->ramp_start)*t;
+    SAB_noisegate_tst *self = state;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input = block_in[frame];
+        if ((self->control_tick++ & 31U)==0U) update_controls(self,0);
+        /* Slew thresholds and closed attenuation as well as the gain ramp, so
+         * adjusting RANG on a closed gate doesn't create a volume step. */
+        self->open_threshold+=GATE_CONTROL_SLEW*(self->open_target-self->open_threshold);
+        self->close_threshold+=GATE_CONTROL_SLEW*(self->close_target-self->close_threshold);
+        self->floor+=GATE_CONTROL_SLEW*(self->floor_target-self->floor);
+        /* End smoothing exactly: float rounding otherwise stalls just below 1,
+         * so RANG=0 never becomes a genuinely transparent no-reduction setting. */
+        if (fabsf(self->floor_target-self->floor)<1.0e-4f*fmaxf(self->floor_target,1.0e-6f))
+            self->floor=self->floor_target;
+        if (self->floor_target==0.0f && self->floor<1.0e-9f) self->floor=0.0f;
+        const float sample=isfinite(input) ? bounded(input,-GATE_SAMPLE_LIMIT,GATE_SAMPLE_LIMIT) : 0.0f;
+        const float magnitude=fabsf(sample);
+        /* Instant peak attack preserves detection of the first pick transient;
+         * 10ms detector decay bridges waveform zero crossings. It is independent
+         * of ATCK, which controls the audible opening ramp. */
+        self->envelope=fmaxf(magnitude,self->envelope*GATE_PEAK_DECAY);
+        if (self->envelope<1.0e-12f) self->envelope=0.0f;
+        if (!self->gate_open && self->envelope>=self->open_threshold) self->gate_open=1;
+        if (self->gate_open) {
+            if (self->envelope>=self->close_threshold) self->hold_left=self->hold_samples;
+            else if (self->hold_left>0U) --self->hold_left;
+            else self->gate_open=0;
         }
+        const uint32_t duration=self->gate_open ? self->attack_samples : self->release_samples;
+        const float target=self->gate_open ? 1.0f : 0.0f;
+        /* Reversals and timing changes start at CURRENT gain position, not zero.
+         * Integer sample counting prevents slow-release floating-point drift. */
+        if (self->ramp_target!=self->gate_open || self->ramp_samples!=duration) {
+            self->ramp_start=self->openness;
+            self->ramp_target=self->gate_open;
+            self->ramp_samples=duration;
+            self->ramp_elapsed=0;
+        }
+        if (self->openness!=target) {
+            ++self->ramp_elapsed;
+            if (self->ramp_elapsed>=duration) self->openness=target;
+            else {
+                const float t=(float)self->ramp_elapsed/(float)duration;
+                self->openness=self->ramp_start+(target-self->ramp_start)*t;
+            }
+        }
+        /* Smoothstep has zero slope at the fully open/closed ends. There is no
+         * lookahead/delay or filtering of the actual audio signal. */
+        const float phase=self->openness;
+        const float shaped=phase*phase*(3.0f-2.0f*phase);
+        self->gain=bounded(self->floor+(1.0f-self->floor)*shaped,0.0f,1.0f);
+        block_out[frame] = sample*self->gain;
     }
-    /* Smoothstep has zero slope at the fully open/closed ends. There is no
-     * lookahead/delay or filtering of the actual audio signal. */
-    const float phase=self->openness;
-    const float shaped=phase*phase*(3.0f-2.0f*phase);
-    self->gain=bounded(self->floor+(1.0f-self->floor)*shaped,0.0f,1.0f);
-    return sample*self->gain;
+}
+
+float SAB_noisegate_process(SAB_noisegate_tst *self, float input)
+{
+    return SAB_fx_process_pcm_sample(self, SAB_noisegate_process_block, input, SAB_FX_UNIT);
 }
 
 void SAB_noisegate_delete(SAB_noisegate_tst *self)

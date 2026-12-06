@@ -19,9 +19,11 @@ typedef struct {
     SAB_ts808_onepole_tst coupling[2], clipping_hp, output_hp;
     float tone_target[5];
     float drive, drive_target, level, level_target;
+    float feedback_g, output_level;
     float previous_input, feedback_history;
     unsigned control_tick;
     uint8_t last_tone;
+    uint8_t controls_settled;
 } SAB_ts808_tst;
 
 /* Fixed 48 kHz; int32-scale floats, not normalized +/-1 input.

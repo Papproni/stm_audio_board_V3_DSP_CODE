@@ -6,6 +6,7 @@
  */
 
 #include "SAB_octave.h"
+#include "SAB_fx_block.h"
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -288,54 +289,38 @@ static void init_subband_rate(void)
 #define subband_b2 subbandfilter_b2
 #endif
 
-static inline void subbandfilter_calculation(struct octave_effects_st* self){
-  float32_t input_f32=self->input_f32;
-  // set d[n], d[n-1], d[n-2]
-//   for(int i=0;i<numberofsubbands;i++){
-// //			  subbandfilter_input[i]	= input_f32;
-// 	  self->subbandfilter_dn2[i]		= self->subbandfilter_dn1[i];
-// 	  self->subbandfilter_dn1[i]		= self->subbandfilter_dn[i];
-// 	  self->subbandfilter_dn[i]		= self->subbandfilter_dn[i];
-
-//   }
-  self->subbandfilter_dn2[0] = self->subbandfilter_dn1[0];
-  self->subbandfilter_dn1[0] = self->subbandfilter_dn[0];
-  self->subbandfilter_dn[0] = input_f32;
-  // A1 = a1*y[n-1]
-  arm_mult_f32(subband_a1, self->subbandfilter_yn1, self->subbandfilter_A1, numberofsubbands);
-  // A2 = a2*y[n-2]
-  arm_mult_f32(subband_a2, self->subbandfilter_yn2, self->subbandfilter_A2, numberofsubbands);
-
-  // A = A1+A2
-  arm_add_f32(self->subbandfilter_A1, self->subbandfilter_A2, self->subbandfilter_A, numberofsubbands);
-
-  // y_n=b0*d[n]+b1*d[n-1]+b2*d[n-2]
-
-  // B1 = b1*x[n-1]
-//   arm_mult_f32(subbandfilter_b1, self->subbandfilter_dn1, self->subbandfilter_B1, numberofsubbands);
-  arm_scale_f32(subband_b1,self->subbandfilter_dn1[0],self->subbandfilter_B1,numberofsubbands);
-  // B2 = b2*x[n-2]
-//   arm_mult_f32(subbandfilter_b2, self->subbandfilter_dn2, self->subbandfilter_B2, numberofsubbands);
-  arm_scale_f32(subband_b2,self->subbandfilter_dn2[0],self->subbandfilter_B2,numberofsubbands);
-  // B1+B2
-  arm_add_f32(self->subbandfilter_B1, self->subbandfilter_B2, self->subbandfilter_B, numberofsubbands);
-
-  // B0 = b0*x[n]
-//   arm_mult_f32(subbandfilter_b0, self->subbandfilter_dn, self->subbandfilter_B0, numberofsubbands);
-  arm_scale_f32(subband_b0,input_f32,self->subbandfilter_B0,numberofsubbands);
-
-  // y=B0+B1+B2
-  arm_add_f32(self->subbandfilter_B, self->subbandfilter_B0, self->subbandfilter_B, numberofsubbands);
-
-  // y[n]= B - A
-  arm_sub_f32(self->subbandfilter_B,self->subbandfilter_A, self->subbandfilter_output, numberofsubbands);
-//   for(int i=0;i<numberofsubbands;i++){
-// 	  self->subbandfilter_yn2[i]		= self->subbandfilter_yn1[i];
-// 	  self->subbandfilter_yn1[i]		= self->subbandfilter_output[i];
-//    }
-   arm_copy_f32(self->subbandfilter_yn1,self->subbandfilter_yn2,numberofsubbands);
-   arm_copy_f32(self->subbandfilter_output,self->subbandfilter_yn1,numberofsubbands);
-
+/* Filter the full chunk with each band. Keep coefficients and feedback
+ * history local to that band, and fuse rectification with the sum. */
+static void octave_up_block(octave_effects_tst *self, const float *input,
+                            float *up, unsigned count)
+{
+    float history[SAB_EFFECT_MAX_BLOCK_SAMPLES + 2U];
+    history[0] = self->subbandfilter_dn1[0];
+    history[1] = self->subbandfilter_dn[0];
+    memcpy(history + 2, input, count * sizeof(*input));
+    memset(up, 0, count * sizeof(*up));
+    for (unsigned band = 0; band < numberofsubbands; ++band) {
+        const float b0 = subband_b0[band], b1 = subband_b1[band], b2 = subband_b2[band];
+        const float a1 = subband_a1[band], a2 = subband_a2[band];
+        float y1 = self->subbandfilter_yn1[band];
+        float y2 = self->subbandfilter_yn2[band];
+        for (unsigned frame = 0; frame < count; ++frame) {
+            const float feed = (b1 * history[frame + 1U] + b2 * history[frame])
+                + b0 * history[frame + 2U];
+            const float feedback = a1 * y1 + a2 * y2;
+            const float y = feed - feedback;
+            up[frame] += fabsf(y);
+            y2 = y1;
+            y1 = y;
+        }
+        self->subbandfilter_yn1[band] = y1;
+        self->subbandfilter_yn2[band] = y2;
+    }
+    self->subbandfilter_dn[0] = history[count + 1U];
+    self->subbandfilter_dn1[0] = history[count];
+    self->octave1_up_1 = up[count - 1U];
+    arm_biquad_cascade_df2T_f32(&self->highpass_iir_50hz, up, up, count);
+    self->octave1_up_filtered = up[count - 1U];
 }
 
 // Calculate the octave 1 HIGHER
@@ -349,17 +334,7 @@ static void algorithm_octave_1_down(struct octave_effects_st* self){
 }
 
 
-static inline void octave1up(struct octave_effects_st* self){
-	// get absolute values of subbands
-	arm_abs_f32(self->subbandfilter_output, self->subband_absolute_value, numberofsubbands);
 
-
-	// add the octave subbands together
-	arm_dot_prod_f32(self->subband_absolute_value, self->subband_ones, numberofsubbands, &self->octave1_up_1);
-
-	// filter the DC component out
-	arm_biquad_cascade_df2T_f32(&self->highpass_iir_50hz, &self->octave1_up_1, &self->octave1_up_filtered, 1);
-}
 
 static int32_t callback_octave_effect(struct octave_effects_st* self,int32_t input_i32){
 	// 1. calculate octaves
@@ -371,9 +346,8 @@ static int32_t callback_octave_effect(struct octave_effects_st* self,int32_t inp
 
 	// LEGACY CODE
 	self->input_f32 = (float32_t)input_i32;
-	// +1 octave
-	subbandfilter_calculation(self);
-	octave1up(self);
+		float up;
+		octave_up_block(self, &self->input_f32, &up, 1U);
 	// save result
 	self->octave_up_1_f32 = self->octave1_up_filtered;
 	
@@ -500,29 +474,41 @@ static float32_t Do_PitchShift(struct octave_effects_st* self, float32_t sample_
 }
 
 // Process Function for SAB_pitchshift_tst
-float32_t SAB_octave_process( octave_effects_tst* self, float input_f32){
-		self->volumes_st.sub_1_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0, 10);
-	self->volumes_st.clean_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0, 10);
-	self->volumes_st.up_1_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0, 20);
-	self->volumes_st.up_2_f32 = self->volumes_st.up_1_f32;
-	// LEGACY CODE
-	self->input_f32 = (float32_t)input_f32;
-	// +1 octave
-	subbandfilter_calculation(self);
-	octave1up(self);
-	// save result
-	self->octave_up_1_f32 = self->octave1_up_filtered;
+void SAB_octave_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    octave_effects_tst *self = state;
+    if (count == 0U) return;
+    self->volumes_st.sub_1_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0,10);
+    self->volumes_st.clean_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0,10);
+    self->volumes_st.up_1_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0,20);
+    self->volumes_st.up_2_f32 = self->volumes_st.up_1_f32;
 
-	float32_t filtered_input_f32;
-	arm_biquad_cascade_df2T_f32(&self->biquad_filter_for_sub, &input_f32, &filtered_input_f32, 1);
-	self->octave_down_1_f32 = Do_PitchShift(self,filtered_input_f32);
-	
+    float32_t sub[SAB_EFFECT_MAX_BLOCK_SAMPLES];
+    float32_t up[SAB_EFFECT_MAX_BLOCK_SAMPLES];
+    for (unsigned base = 0; base < count;) {
+        const unsigned n = count - base > SAB_EFFECT_MAX_BLOCK_SAMPLES
+            ? SAB_EFFECT_MAX_BLOCK_SAMPLES : count - base;
+        arm_biquad_cascade_df2T_f32(&self->biquad_filter_for_sub, block_in + base, sub, n);
+        octave_up_block(self, block_in + base, up, n);
+        for (unsigned frame = 0; frame < n; ++frame) {
+            const float input = block_in[base + frame];
+            self->input_f32 = input;
+            self->octave_up_1_f32 = up[frame];
+            self->octave_down_1_f32 = Do_PitchShift(self, sub[frame]);
+            self->output_f32 = self->octave_down_1_f32 * self->volumes_st.sub_1_f32
+                + self->octave_up_1_f32 * self->volumes_st.up_1_f32
+                + input * self->volumes_st.clean_f32;
+            block_out[base + frame] = self->output_f32;
+        }
+        base += n;
+    }
+}
 
-// Write to DAC
-	self->output_f32 =	self->octave_down_1_f32*self->volumes_st.sub_1_f32+
-						self->octave_up_1_f32*self->volumes_st.up_1_f32 +
-						(input_f32*self->volumes_st.clean_f32);
-	return self->output_f32;
+float32_t SAB_octave_process(octave_effects_tst *self, float input_f32)
+{
+    float output;
+    SAB_octave_process_block(self, &input_f32, &output, 1U);
+    return output;
 }
 
 // Process Function for SAB_pitchshift_tst
@@ -571,12 +557,12 @@ void SAB_octave_init(octave_effects_tst* self){
 	self->volumes_st.up_2_f32 = 1;
 	self->volumes_st.clean_f32      = 1;
 	for(int i=0; i<numberofsubbands;i++){
-		self->subband_ones[i] = 1;
+
 		self->subbandfilter_yn1[i] 		= 	0;
 		self->subbandfilter_yn2[i] 		= 	0;
 	}
 
-	self->subbandfilter_dn2[0]		=	0;
+
 	self->subbandfilter_dn1[0]		=	0;
 	self->subbandfilter_dn[0]		=	0;
 	// Preserve the existing octave voicing, including its legacy b1 formula.

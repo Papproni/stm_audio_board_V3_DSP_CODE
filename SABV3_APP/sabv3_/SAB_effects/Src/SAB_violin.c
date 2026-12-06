@@ -1,4 +1,5 @@
 #include "SAB_violin.h"
+#include "SAB_fx_block.h"
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -8,10 +9,9 @@
 
 #define VIOLIN_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define VIOLIN_PI 3.14159265358979323846f
-#define VIOLIN_SCALE 2147483648.0f
-#define VIOLIN_INPUT_LIMIT 2147483520.0f
-#define VIOLIN_OUTPUT_MIN (-2147483648.0f)
-#define VIOLIN_OUTPUT_MAX 2147483520.0f
+#define VIOLIN_INPUT_LIMIT (SAB_FX_PCM_POSITIVE_MAX / SAB_FX_PCM_FULL_SCALE)
+#define VIOLIN_OUTPUT_MIN (-1.0f)
+#define VIOLIN_OUTPUT_MAX (SAB_FX_PCM_POSITIVE_MAX / SAB_FX_PCM_FULL_SCALE)
 #define VIOLIN_OPEN_LEVEL 0.0025f
 #define VIOLIN_THRESHOLD_MIN 0.00025f
 #define VIOLIN_THRESHOLD_MAX 0.08f
@@ -96,78 +96,85 @@ void SAB_violin_init(SAB_violin_tst *self)
     update_controls(self,1);
 }
 
-float SAB_violin_process(SAB_violin_tst *self,float input)
+void SAB_violin_process_block(void *state, const float *block_in, float *block_out, unsigned count)
 {
-    if ((self->control_tick++&31U)==0U) update_controls(self,0);
+    SAB_violin_tst *self = state;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input = block_in[frame];
+        if ((self->control_tick++&31U)==0U) update_controls(self,0);
 
-    float sample=isfinite(input) ? clampf_local(input,-VIOLIN_INPUT_LIMIT,VIOLIN_INPUT_LIMIT) : 0.0f;
-    const float normalized=sample/VIOLIN_SCALE;
-    const float magnitude=fabsf(normalized);
-    const float detector_coefficient=(magnitude>self->detector_envelope) ?
-        VIOLIN_ENV_ATTACK : VIOLIN_ENV_RELEASE;
-    self->detector_envelope+=detector_coefficient*(magnitude-self->detector_envelope);
-    const float background_coefficient=(magnitude>self->background_envelope) ?
-        VIOLIN_BACKGROUND_ATTACK : VIOLIN_BACKGROUND_RELEASE;
-    self->background_envelope+=background_coefficient*(magnitude-self->background_envelope);
+        const float normalized=isfinite(input) ? clampf_local(input,-VIOLIN_INPUT_LIMIT,VIOLIN_INPUT_LIMIT) : 0.0f;
+        const float magnitude=fabsf(normalized);
+        const float detector_coefficient=(magnitude>self->detector_envelope) ?
+            VIOLIN_ENV_ATTACK : VIOLIN_ENV_RELEASE;
+        self->detector_envelope+=detector_coefficient*(magnitude-self->detector_envelope);
+        const float background_coefficient=(magnitude>self->background_envelope) ?
+            VIOLIN_BACKGROUND_ATTACK : VIOLIN_BACKGROUND_RELEASE;
+        self->background_envelope+=background_coefficient*(magnitude-self->background_envelope);
 
-    if (self->pick_cooldown_left>0U) --self->pick_cooldown_left;
-    if (!self->pick_armed && self->pick_cooldown_left==0U &&
-        self->detector_envelope<=self->background_envelope*1.2f+self->pick_threshold*0.2f)
-        self->pick_armed=1U;
-    if (self->pick_armed && self->pick_cooldown_left==0U &&
-        self->detector_envelope>=self->pick_threshold &&
-        self->detector_envelope>self->background_envelope*1.8f+self->pick_threshold*0.25f) {
-        self->pick_armed=0U;
-        self->pick_cooldown_left=ms_to_samples(25.0f);
-        self->note_active=1;
-        self->hold_left=0;
-        self->swell_gain=0.0f;
-    }
-    if (self->note_active) {
-        if (self->detector_envelope>=VIOLIN_OPEN_LEVEL) self->hold_left=0;
-        else if (self->hold_left<self->hold_samples) ++self->hold_left;
-        else self->note_active=0;
-    }
+        if (self->pick_cooldown_left>0U) --self->pick_cooldown_left;
+        if (!self->pick_armed && self->pick_cooldown_left==0U &&
+            self->detector_envelope<=self->background_envelope*1.2f+self->pick_threshold*0.2f)
+            self->pick_armed=1U;
+        if (self->pick_armed && self->pick_cooldown_left==0U &&
+            self->detector_envelope>=self->pick_threshold &&
+            self->detector_envelope>self->background_envelope*1.8f+self->pick_threshold*0.25f) {
+            self->pick_armed=0U;
+            self->pick_cooldown_left=ms_to_samples(25.0f);
+            self->note_active=1;
+            self->hold_left=0;
+            self->swell_gain=0.0f;
+        }
+        if (self->note_active) {
+            if (self->detector_envelope>=VIOLIN_OPEN_LEVEL) self->hold_left=0;
+            else if (self->hold_left<self->hold_samples) ++self->hold_left;
+            else self->note_active=0;
+        }
 
-    if (self->note_active) {
-        self->swell_gain+=1.0f/(float)self->attack_samples;
-        if (self->swell_gain>1.0f) self->swell_gain=1.0f;
-    } else if (self->swell_gain>0.0f) {
-        self->swell_gain-=1.0f/(float)self->release_samples;
-        if (self->swell_gain<0.0f) self->swell_gain=0.0f;
-    }
+        if (self->note_active) {
+            self->swell_gain+=1.0f/(float)self->attack_samples;
+            if (self->swell_gain>1.0f) self->swell_gain=1.0f;
+        } else if (self->swell_gain>0.0f) {
+            self->swell_gain-=1.0f/(float)self->release_samples;
+            if (self->swell_gain<0.0f) self->swell_gain=0.0f;
+        }
 
-    float sustain_target=1.0f;
-    if (self->note_active && self->sustain_strength>0.0f) {
-        const float deficit=clampf_local((0.08f-self->detector_envelope)/0.08f,0.0f,1.0f);
-        sustain_target+=self->sustain_strength*deficit;
-    }
-    const float gain_coefficient=(sustain_target>self->sustain_gain) ? VIOLIN_GAIN_UP : VIOLIN_GAIN_DOWN;
-    self->sustain_gain+=gain_coefficient*(sustain_target-self->sustain_gain);
-    self->sustain_gain=clampf_local(self->sustain_gain,1.0f,4.0f);
+        float sustain_target=1.0f;
+        if (self->note_active && self->sustain_strength>0.0f) {
+            const float deficit=clampf_local((0.08f-self->detector_envelope)/0.08f,0.0f,1.0f);
+            sustain_target+=self->sustain_strength*deficit;
+        }
+        const float gain_coefficient=(sustain_target>self->sustain_gain) ? VIOLIN_GAIN_UP : VIOLIN_GAIN_DOWN;
+        self->sustain_gain+=gain_coefficient*(sustain_target-self->sustain_gain);
+        self->sustain_gain=clampf_local(self->sustain_gain,1.0f,4.0f);
 
-    const uint32_t write=self->body_write_index;
-    self->body_history[write]=normalized;
-    self->body_history[write+VIOLIN_IR_TAP_COUNT]=normalized;
-    float body_output=0.0f;
-    if (self->body_mix>0.0f) {
-        for (uint32_t k=0;k<VIOLIN_IR_TAP_COUNT;++k)
-            body_output+=violin_ir_taps[k]*self->body_history[write+VIOLIN_IR_TAP_COUNT-k];
+        const uint32_t write=self->body_write_index;
+        self->body_history[write]=normalized;
+        self->body_history[write+VIOLIN_IR_TAP_COUNT]=normalized;
+        float body_output=0.0f;
+        if (self->body_mix>0.0f) {
+            for (uint32_t k=0;k<VIOLIN_IR_TAP_COUNT;++k)
+                body_output+=violin_ir_taps[k]*self->body_history[write+VIOLIN_IR_TAP_COUNT-k];
+        }
+        self->body_write_index=write+1U;
+        if (self->body_write_index==VIOLIN_IR_TAP_COUNT) self->body_write_index=0U;
+        const float colored=normalized+self->body_mix*(body_output-normalized);
+        self->tone_state+=self->tone_alpha*(colored-self->tone_state);
+        self->bow_phase+=VIOLIN_BOW_RATE/VIOLIN_FS;
+        if (self->bow_phase>=1.0f) self->bow_phase-=1.0f;
+        const float triangle=1.0f-4.0f*fabsf(self->bow_phase-0.5f);
+        self->bow_lfo+=0.004f*(triangle-self->bow_lfo);
+        const float bow_gain=1.0f+self->bow_depth*self->bow_lfo;
+        const float swell=self->swell_gain*self->swell_gain*(3.0f-2.0f*self->swell_gain);
+        float output=self->tone_state*swell*self->sustain_gain*bow_gain*self->volume_gain;
+        if (!isfinite(output)) output=0.0f;
+        block_out[frame] = clampf_local(output,VIOLIN_OUTPUT_MIN,VIOLIN_OUTPUT_MAX);
     }
-    self->body_write_index=write+1U;
-    if (self->body_write_index==VIOLIN_IR_TAP_COUNT) self->body_write_index=0U;
-    const float colored=normalized+self->body_mix*(body_output-normalized);
-    self->tone_state+=self->tone_alpha*(colored-self->tone_state);
-    self->bow_phase+=VIOLIN_BOW_RATE/VIOLIN_FS;
-    if (self->bow_phase>=1.0f) self->bow_phase-=1.0f;
-    const float triangle=1.0f-4.0f*fabsf(self->bow_phase-0.5f);
-    self->bow_lfo+=0.004f*(triangle-self->bow_lfo);
-    const float bow_gain=1.0f+self->bow_depth*self->bow_lfo;
-    const float swell=self->swell_gain*self->swell_gain*(3.0f-2.0f*self->swell_gain);
-    float output=self->tone_state*swell*self->sustain_gain*bow_gain*self->volume_gain;
-    output*=VIOLIN_SCALE;
-    if (!isfinite(output)) output=0.0f;
-    return clampf_local(output,VIOLIN_OUTPUT_MIN,VIOLIN_OUTPUT_MAX);
+}
+
+float SAB_violin_process(SAB_violin_tst *self, float input)
+{
+    return SAB_fx_process_pcm_sample(self, SAB_violin_process_block, input, SAB_FX_UNIT);
 }
 
 void SAB_violin_delete(SAB_violin_tst *self)

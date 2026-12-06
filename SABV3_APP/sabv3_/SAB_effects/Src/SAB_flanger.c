@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_flanger.h"
+#include "SAB_fx_block.h"
+
+
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -72,50 +75,63 @@ void SAB_flanger_init( SAB_flanger_tst* self){
 };
 
 // Process Function for SAB_flanger_tst
-float32_t SAB_flanger_process( SAB_flanger_tst* self, float input_f32){
+void SAB_flanger_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_flanger_tst *self = state;
+    if (count == 0U) return;
     // Read parameters from potentiometers (fixed ranges)
     float32_t sweep_rate = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8, 50, 500) / SAB_EFFECT_LEGACY_RATE_RATIO;   // Sweep rate: 50-500 samples between changes (faster sweep with higher pot)
     float32_t max_delay = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8, 10, 70) / SAB_EFFECT_LEGACY_RATE_RATIO;    // Max delay: 10-70 samples (longer delay with higher pot)
     float32_t min_delay = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8, 2, 20) / SAB_EFFECT_LEGACY_RATE_RATIO;     // Min delay: 2-20 samples (longer delay with higher pot)
     self->mix_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[3].value_u8, 0.3, 1.0);        // Wet/dry mix: 0.3-1.0 (more wet with higher pot)
     self->feedback_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[4].value_u8, 0.1, 0.7);   // Feedback: 0.1-0.7 (more feedback with higher pot)
-    
-    // Triangle wave sweep (like Flanger_sweep in the example)
-    self->param_1_value -= 1.0;  // Decrement sweep counter
-    if (self->param_1_value <= 0.0) {  
-        self->depth_f32 += self->modulation_counter_f32 * 2.0 / SAB_EFFECT_LEGACY_RATE_RATIO;  // Step by 2.0 samples for faster modulation
-        
-        if (self->depth_f32 > max_delay) {
-            self->modulation_counter_f32 = -1.0;  // Reverse to go down
-        } 
-        if (self->depth_f32 < min_delay) {
-            self->modulation_counter_f32 = 1.0;   // Reverse to go up
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input_f32 = block_in[frame];
+
+        // Triangle wave sweep (like Flanger_sweep in the example)
+        self->param_1_value -= 1.0;  // Decrement sweep counter
+        if (self->param_1_value <= 0.0) {
+            self->depth_f32 += self->modulation_counter_f32 * 2.0 / SAB_EFFECT_LEGACY_RATE_RATIO;  // Step by 2.0 samples for faster modulation
+
+            if (self->depth_f32 > max_delay) {
+                self->modulation_counter_f32 = -1.0;  // Reverse to go down
+            }
+            if (self->depth_f32 < min_delay) {
+                self->modulation_counter_f32 = 1.0;   // Reverse to go up
+            }
+
+            self->param_1_value = sweep_rate * 0.5;  // Reset sweep counter (faster updates)
         }
-        
-        self->param_1_value = sweep_rate * 0.5;  // Reset sweep counter (faster updates)
+
+        // Ensure delay time stays within bounds
+        if(self->depth_f32 < 2) self->depth_f32 = 2;
+        if(self->depth_f32 > SAB_FLANGER_BUFFER_SIZE - 2) self->depth_f32 = SAB_FLANGER_BUFFER_SIZE - 2;
+
+        // Calculate read position
+        calculate_buffer_location(self);
+
+        // Get the delayed sample
+        float32_t delayed_sample_f32 = get_delayed_signal(self);
+
+        // Flanger output: mix delayed with input (like the delay effect)
+        float32_t output_f32 = delayed_sample_f32 * self->mix_f32 + input_f32 * (1.0 - self->mix_f32);
+
+        // Write to buffer with feedback (like the delay effect)
+        self->data_samples[self->current_counter_i32] = (delayed_sample_f32 * self->feedback_f32) +
+                                                         (input_f32 * (1.0 - self->feedback_f32));
+
+        // Increment write counter
+        increment_current_sample_counter(self);
+
+        block_out[frame] = output_f32;
     }
-    
-    // Ensure delay time stays within bounds
-    if(self->depth_f32 < 2) self->depth_f32 = 2;
-    if(self->depth_f32 > SAB_FLANGER_BUFFER_SIZE - 2) self->depth_f32 = SAB_FLANGER_BUFFER_SIZE - 2;
-    
-    // Calculate read position
-    calculate_buffer_location(self);
-    
-    // Get the delayed sample
-    float32_t delayed_sample_f32 = get_delayed_signal(self);
-    
-    // Flanger output: mix delayed with input (like the delay effect)
-    float32_t output_f32 = delayed_sample_f32 * self->mix_f32 + input_f32 * (1.0 - self->mix_f32);
-    
-    // Write to buffer with feedback (like the delay effect)
-    self->data_samples[self->current_counter_i32] = (delayed_sample_f32 * self->feedback_f32) + 
-                                                     (input_f32 * (1.0 - self->feedback_f32));
-    
-    // Increment write counter
-    increment_current_sample_counter(self);
-    
-    return output_f32;
-};
+}
+
+float32_t SAB_flanger_process(SAB_flanger_tst *self, float input_f32)
+{
+    float output;
+    SAB_flanger_process_block(self, &input_f32, &output, 1U);
+    return output;
+}
 
 

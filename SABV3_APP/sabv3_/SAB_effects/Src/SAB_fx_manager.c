@@ -6,6 +6,7 @@
  */
 
 #include "SAB_fx_manager.h"
+#include "SAB_fx_block_registry.h"
 #include "stdint.h"
 
 const GuitarEffect DEFAULT_EMPTY_SLOT_FOR_FX_CHAIN = {
@@ -360,50 +361,32 @@ EffectType get_fx_type(char* fx_name_char) {
 }
 
 
-// Function to process all effects in the chain
-static inline void SAB_process_effect_chain(SAB_fx_manager_tst* self, GuitarEffect** chain, int chain_length) {
-    // --------------------------------- LOOP 1 ------------------
-    float32_t data_sample_f32=(float32_t)self->hardware_IO_port->in1_i32;
-    fx_active_modes_ten mode = self->preset_mode_st.preset_mode_en;
-    uint8_t bypass_L12 = self->current_preset_config_st.bypass_states_st[mode].loop_bypass_un.L12;
-    uint8_t bypass_L23 = self->current_preset_config_st.bypass_states_st[mode].loop_bypass_un.L23;
-    uint8_t bypass_L34 = self->current_preset_config_st.bypass_states_st[mode].loop_bypass_un.L34;
-    for(int i=0; i<3; i++){
-        if(chain[i]->process != NULL && chain[i]->intercom_fx_data.fx_state_en == FX_STATE_ON){
-            data_sample_f32 = chain[i]->process(chain[i],data_sample_f32);
+#define SAB_BLOCK_ENTRY(id, name, format) [id] = {NULL, name##_process_block, format},
+static const SAB_fx_block_slot block_processors[] = {
+    SAB_FX_BLOCK_ENTRIES(SAB_BLOCK_ENTRY)
+};
+#undef SAB_BLOCK_ENTRY
+
+static void SAB_process_effect_chain(SAB_fx_manager_tst *self, unsigned count)
+{
+    SAB_fx_block_slot slots[12];
+    for (unsigned i = 0; i < 12U; ++i) {
+        GuitarEffect *fx = self->fx_instances[i];
+        const unsigned type = (unsigned)self->fx_types_chain[i];
+        if (fx != NULL && fx->process != NULL &&
+            fx->intercom_fx_data.fx_state_en == FX_STATE_ON &&
+            type < sizeof(block_processors) / sizeof(block_processors[0])) {
+            slots[i] = block_processors[type];
+            slots[i].state = fx;
+        } else {
+            slots[i].process = NULL;
         }
     }
-    if(0 != bypass_L12){
-        self->hardware_IO_port->out1_i32 = data_sample_f32;
-        data_sample_f32 = self->hardware_IO_port->in2_i32;
-    }
-    // --------------------------------- LOOP 2 ------------------
-    for(int i=3; i<6; i++){
-        if(chain[i]->process != NULL && chain[i]->intercom_fx_data.fx_state_en == FX_STATE_ON){
-            data_sample_f32 = chain[i]->process(chain[i],data_sample_f32);
-        }
-    }
-    if(0 != bypass_L23){
-        self->hardware_IO_port->out2_i32 = data_sample_f32;
-        data_sample_f32 = self->hardware_IO_port->in3_i32;
-    }
-    // --------------------------------- LOOP 3 ------------------
-    for(int i=6; i<9; i++){
-        if(chain[i]->process != NULL && chain[i]->intercom_fx_data.fx_state_en == FX_STATE_ON){
-            data_sample_f32 = chain[i]->process(chain[i],data_sample_f32);
-        }
-    }
-    if(0 != bypass_L34){
-        self->hardware_IO_port->out3_i32 = data_sample_f32;
-        data_sample_f32 = self->hardware_IO_port->in4_i32;
-    }
-    // --------------------------------- LOOP 4 ------------------
-    for(int i=9; i<12; i++){
-        if(chain[i]->process != NULL && chain[i]->intercom_fx_data.fx_state_en == FX_STATE_ON){
-            data_sample_f32 = chain[i]->process(chain[i],data_sample_f32);
-        }
-    }
-    self->hardware_IO_port->out4_i32 = data_sample_f32;
+    const sab_loopbypass_tun routes = self->current_preset_config_st
+        .bypass_states_st[self->preset_mode_st.preset_mode_en].loop_bypass_un;
+    const unsigned breaks = (routes.L12 != 0U) | ((routes.L23 != 0U) << 1U) |
+        ((routes.L34 != 0U) << 2U);
+    SAB_fx_route_block(self->hardware_IO_port, slots, breaks, count);
 }
 
 // if relevant data came on I2C handle it (fx change, add delete etc)
@@ -777,9 +760,8 @@ inline void SAB_tuner_enter(SAB_fx_manager_tst* self){
     }
     self->tuner_saved_st.state0_u8 = self->current_preset_config_st.bypass_states_st[mode].fx_states_aen[0];
 
-    // Place the pitch detector in slot 0, forced ON. Clear every other slot so its
-    // buffers are NOT allocated from the SDRAM pool - this frees room for the large
-    // (25000-sample) detection buffer the tuner needs to be accurate.
+    // Place the pitch detector in slot 0, forced ON. Clear the other slots
+    // so the tuner receives dry input without running the saved effects.
     memcpy(self->current_preset_config_st.fx_names[0], "Ptchdtcr", sizeof("Ptchdtcr"));
     self->current_preset_config_st.fx_names[0][9] = 0;
     self->current_preset_config_st.bypass_states_st[mode].fx_states_aen[0] = FX_STATE_ON;
@@ -787,8 +769,7 @@ inline void SAB_tuner_enter(SAB_fx_manager_tst* self){
         self->current_preset_config_st.fx_names[i][0] = 0;   // empty name -> no effect instantiated
     }
 
-    // Rebuild the chain: cleanup() resets the SDRAM bump allocator (clear_sdram_memory),
-    // then load allocates ONLY the pitch detector's buffers into the fresh pool.
+    // Rebuild the chain with only the pitch detector instantiated.
     SAB_cleanup_effect_chain(self->fx_instances,12);
     SAB_load_current_config(self);
 
@@ -913,7 +894,8 @@ inline void  SAB_preset_down_pressed(SAB_fx_manager_tst* self){
 	}
 }
 
-inline void SAB_fx_manager_process( SAB_fx_manager_tst* self){
+void SAB_fx_manager_process(SAB_fx_manager_tst *self, unsigned count){
+    if (count == 0U || count > SAB_EFFECT_MAX_BLOCK_SAMPLES) return;
     if(self->intercom_pst->change_occured_flg != 0){
         if(SAB_handle_intercom_change(self)){
             uint16_t defaults_mask = 0U;
@@ -930,7 +912,7 @@ inline void SAB_fx_manager_process( SAB_fx_manager_tst* self){
             SAB_load_current_config_with_defaults(self, defaults_mask);
         }
     }
-    SAB_process_effect_chain(self,self->fx_instances,12);
+    SAB_process_effect_chain(self, count);
 
     // TUNER DATA -> display (publish pitch detector output + active flag)
     if(self->intercom_pst){

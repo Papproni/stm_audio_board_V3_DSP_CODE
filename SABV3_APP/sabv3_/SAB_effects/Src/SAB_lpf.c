@@ -54,25 +54,26 @@ self->biquad_filter_block_block2_output_f32  = 0;
 
 };
 
-// Process Function for SAB_lpf_tst
-float32_t SAB_lpf_process( SAB_lpf_tst* self, float32_t input_f32){
-    // Freq
+/* These controls are constant over the block. Design once, then let CMSIS
+ * advance the same filter state through all samples in place. */
+void SAB_lpf_process_block(void *state, const float *input, float *output, unsigned count)
+{
+    if (count == 0U) return;
+    SAB_lpf_tst *self = state;
     self->param_1_value = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,50, 10000);
-    // Q
     self->param_2_value = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0.1, 20);
-    // Gain
     self->param_3_value = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0.001, 5);
-    // Generated outputs from other Jinja templates
-    
-    self->input_block_block0_output_f32 = input_f32;
-    
-    // Biquad filter process function
-SAB_biquad_coeffs_legacy(self->biquad_filter_block_block2_coeffs_af32, SAB_BIQUAD_LPF, ((float)SAB_EFFECT_SAMPLE_RATE_HZ), self->param_1_value, self->param_2_value);
-arm_biquad_cascade_df2T_f32(&self->biquad_filter_block_block2, &self->input_block_block0_output_f32, &self->biquad_filter_block_block2_output_f32, 1);
-self->biquad_filter_block_block2_output_f32 *= self->param_3_value;
-    
-    // output_block_block1
-self->output_block_block1_input_f32 = self->biquad_filter_block_block2_output_f32;
-return self->output_block_block1_input_f32;
-    
-};
+    self->input_block_block0_output_f32 = input[count - 1U];
+    SAB_biquad_coeffs_legacy(self->biquad_filter_block_block2_coeffs_af32,
+        SAB_BIQUAD_LPF, SAB_EFFECT_SAMPLE_RATE_HZ, self->param_1_value, self->param_2_value);
+    arm_biquad_cascade_df2T_f32(&self->biquad_filter_block_block2, input, output, count);
+    for (unsigned i = 0; i < count; ++i) output[i] *= self->param_3_value;
+    self->biquad_filter_block_block2_output_f32 = output[count - 1U];
+    self->output_block_block1_input_f32 = output[count - 1U];
+}
+
+float32_t SAB_lpf_process(SAB_lpf_tst *self, float32_t input_f32)
+{
+    SAB_lpf_process_block(self, &input_f32, &input_f32, 1U);
+    return input_f32;
+}

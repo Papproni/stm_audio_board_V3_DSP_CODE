@@ -84,6 +84,24 @@ static inline float SAB_biquad_process(SAB_biquad_tst *f, float x)
     return y;
 }
 
+/* Fixed coefficients across the block; hold history in locals, then commit. */
+static inline void SAB_biquad_process_block(SAB_biquad_tst *f, const float *input,
+                                            float *output, unsigned count)
+{
+    const float b0 = f->b0, b1 = f->b1, b2 = f->b2;
+    const float a1 = f->a1, a2 = f->a2;
+    float z1 = f->z1, z2 = f->z2;
+    for (unsigned i = 0; i < count; ++i) {
+        const float x = input[i];
+        const float y = b0 * x + z1;
+        z1 = b1 * x - a1 * y + z2;
+        z2 = b2 * x - a2 * y;
+        output[i] = y;
+    }
+    f->z1 = z1;
+    f->z2 = z2;
+}
+
 static inline void SAB_biquad_reset(SAB_biquad_tst *f)
 {
     f->z1 = 0.0f;

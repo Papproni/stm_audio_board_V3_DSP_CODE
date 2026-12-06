@@ -19,7 +19,10 @@ typedef struct {
     float previous, envelope;
     float bass_split_state, bass_split_g;
     float body_bias, edge_bias;
+    float bass_mix, mid_mix, treble_mix, presence_mix, cab_mix;
+    float drive, makeup, volume;
     unsigned control_tick;
+    unsigned controls_settled;
 } SAB_dumble_tst;
 
 /* 48 kHz, signed int32-scale float samples (not normalized float audio).

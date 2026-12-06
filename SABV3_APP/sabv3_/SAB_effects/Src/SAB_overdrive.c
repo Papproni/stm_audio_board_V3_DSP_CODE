@@ -6,6 +6,7 @@ Generated on: 2024.11.29. */
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_overdrive.h"
+#include "SAB_fx_block.h"
 
 void SAB_overdrive_delete( SAB_overdrive_tst* self){
     // TODO
@@ -186,88 +187,100 @@ void SAB_overdrive_init( SAB_overdrive_tst* self){
 
 
 // Process Function for SAB_overdrive_tst
-float32_t SAB_overdrive_process( SAB_overdrive_tst* self, float x){
-    // self->gain_f32 		= conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0, 10);
-	// self->tone_f32		= conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,700, 1800);
-    // self->volume_f32    = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0, 4);
-    self->gain = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0, 1);
-    self->tight = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0, 1);
-    self->bass_knob = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0, 1);
-    self->mid_knob = conv_raw_to_param_value(self->intercom_parameters_aun[3].value_u8,0, 1);
-    self->treble_knob = conv_raw_to_param_value(self->intercom_parameters_aun[4].value_u8,0, 1);
-    self->presence_knob = conv_raw_to_param_value(self->intercom_parameters_aun[5].value_u8,0, 1);
-    self->volume = conv_raw_to_param_value(self->intercom_parameters_aun[6].value_u8,0, 1);
+void SAB_overdrive_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_overdrive_tst *self = state;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float x = block_in[frame];
+        // self->gain_f32 		= conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0, 10);
+        // self->tone_f32		= conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,700, 1800);
+        // self->volume_f32    = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0, 4);
+        self->gain = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0, 1);
+        self->tight = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0, 1);
+        self->bass_knob = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8,0, 1);
+        self->mid_knob = conv_raw_to_param_value(self->intercom_parameters_aun[3].value_u8,0, 1);
+        self->treble_knob = conv_raw_to_param_value(self->intercom_parameters_aun[4].value_u8,0, 1);
+        self->presence_knob = conv_raw_to_param_value(self->intercom_parameters_aun[5].value_u8,0, 1);
+        self->volume = conv_raw_to_param_value(self->intercom_parameters_aun[6].value_u8,0, 1);
 
-    sab_beod_update(self);
-    // float32_t Q_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0.2, 3);
-    // float32_t output_f32;
-    // // Clip
-    // output_f32 = limit(input_f32*self->gain_f32, self->ths_f32,self->ths_f32);
-    // // LPF
+        sab_beod_update(self);
+        // float32_t Q_f32 = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8,0.2, 3);
+        // float32_t output_f32;
+        // // Clip
+        // output_f32 = limit(input_f32*self->gain_f32, self->ths_f32,self->ths_f32);
+        // // LPF
 
-    // output_f32 = (self->biquad_filter_output_f32)*self->volume_f32;
-    // return output_f32;
-    x = x/563647235.0;
-    // input protection
-//    if (x > 1.0f)  x = 1.0f;
-//    if (x < -1.0f) x = -1.0f;
-    x = SAB_biquad_process(&self->input_lpf_16k, x);
+        // output_f32 = (self->biquad_filter_output_f32)*self->volume_f32;
+        // return output_f32;
+        x = x/563647235.0;
+        // input protection
+    //    if (x > 1.0f)  x = 1.0f;
+    //    if (x < -1.0f) x = -1.0f;
+        x = SAB_biquad_process(&self->input_lpf_16k, x);
 
-    // input trim
-    // x *= 0.8f;
-    x = sab_tl072_stage(x, 2.0f);
-    // // tight / bass control before distortion
-    x = SAB_biquad_process(&self->tight_hpf, x);
-    x = SAB_biquad_process(&self->pre_lpf, x);
+        // input trim
+        // x *= 0.8f;
+        x = sab_tl072_stage(x, 2.0f);
+        // // tight / bass control before distortion
+        x = SAB_biquad_process(&self->tight_hpf, x);
+        x = SAB_biquad_process(&self->pre_lpf, x);
 
-    // // gain mapping
-    float drive1 = 2.0f + self->gain * 18.0f;
-    float drive2 = 1.5f + self->gain * 12.0f;
+        // // gain mapping
+        float drive1 = 2.0f + self->gain * 18.0f;
+        float drive2 = 1.5f + self->gain * 12.0f;
 
-    // // TL072 gain stage 1 + red LED clip
-    x = SAB_aa_stage_process(&self->nonlinear_aa[0], x, aa_tl072, &drive1);
-    x = SAB_aa_stage_process(&self->nonlinear_aa[1], x, aa_red_led, NULL);
-    x = SAB_biquad_process(&self->stage1_lpf, x);
+        // // TL072 gain stage 1 + red LED clip
+        x = SAB_aa_stage_process(&self->nonlinear_aa[0], x, aa_tl072, &drive1);
+        x = SAB_aa_stage_process(&self->nonlinear_aa[1], x, aa_red_led, NULL);
+        x = SAB_biquad_process(&self->stage1_lpf, x);
 
-    // // interstage shaping
-    x = SAB_biquad_process(&self->inter_hpf, x);
-    x = SAB_biquad_process(&self->inter_mid, x);
+        // // interstage shaping
+        x = SAB_biquad_process(&self->inter_hpf, x);
+        x = SAB_biquad_process(&self->inter_mid, x);
 
-    // // // TL072 gain stage 2 + red LED clip
-    // x = sab_tl072_stage(x, drive2);
-    // x = sab_red_led_clip(x);
+        // // // TL072 gain stage 2 + red LED clip
+        // x = sab_tl072_stage(x, drive2);
+        // x = sab_red_led_clip(x);
 
 
-    const float stage3_gain = 4.0f;
-    x = -SAB_aa_stage_process(&self->nonlinear_aa[2], x, aa_tl072,
-                              &stage3_gain);
-    x = SAB_aa_stage_process(&self->nonlinear_aa[3], x, aa_dual_red_led, NULL);
-    x = SAB_biquad_process(&self->stage2_lpf, x);
-    // x = -sab_tl072_stage(x, 1.0f);
+        const float stage3_gain = 4.0f;
+        x = -SAB_aa_stage_process(&self->nonlinear_aa[2], x, aa_tl072,
+                                  &stage3_gain);
+        x = SAB_aa_stage_process(&self->nonlinear_aa[3], x, aa_dual_red_led, NULL);
+        x = SAB_biquad_process(&self->stage2_lpf, x);
+        // x = -sab_tl072_stage(x, 1.0f);
 
-    // // // sag / analog feel
-    x = sab_sag_process(self, x);
+        // // // sag / analog feel
+        x = sab_sag_process(self, x);
 
-    // // // tone stack
+        // // // tone stack
 
-    x = SAB_biquad_process(&self->mid, x);
+        x = SAB_biquad_process(&self->mid, x);
 
-    x = SAB_biquad_process(&self->presence, x);
-    x = SAB_aa_stage_process(&self->nonlinear_aa[4], x, aa_red_led, NULL);
-    x = SAB_biquad_process(&self->treble, x);
-    x = SAB_biquad_process(&self->bass, x);
+        x = SAB_biquad_process(&self->presence, x);
+        x = SAB_aa_stage_process(&self->nonlinear_aa[4], x, aa_red_led, NULL);
+        x = SAB_biquad_process(&self->treble, x);
+        x = SAB_biquad_process(&self->bass, x);
 
-    // // // simple cab sim
-    x = SAB_biquad_process(&self->cab_hpf, x);
-    x = SAB_biquad_process(&self->fizz_notch, x);
-    x = SAB_biquad_process(&self->cab_lpf, x);
+        // // // simple cab sim
+        x = SAB_biquad_process(&self->cab_hpf, x);
+        x = SAB_biquad_process(&self->fizz_notch, x);
+        x = SAB_biquad_process(&self->cab_lpf, x);
 
-    // // output level
-    x *= self->volume * 1.8f;
+        // // output level
+        x *= self->volume * 1.8f;
 
-    // // final safety limiter
-    x = SAB_aa_stage_process(&self->nonlinear_aa[5], x, aa_final_limiter, NULL);
+        // // final safety limiter
+        x = SAB_aa_stage_process(&self->nonlinear_aa[5], x, aa_final_limiter, NULL);
 
-    return x*563647235.0;
-};
+        block_out[frame] = x*563647235.0;
+    }
+}
+
+float32_t SAB_overdrive_process(SAB_overdrive_tst *self, float x)
+{
+    float output;
+    SAB_overdrive_process_block(self, &x, &output, 1U);
+    return output;
+}
 

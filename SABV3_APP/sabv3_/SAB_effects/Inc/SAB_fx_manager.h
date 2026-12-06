@@ -4,6 +4,7 @@ Generated on: 2024.11.28. */
 /* Native effects/SAI/codec rate on this board (48000U or 96000U).
  * Keep the CubeMX SAI rate in sync when regenerating. USB stays at 48 kHz. */
 #ifndef SAB_EFFECT_SAMPLE_RATE_HZ
+//#define SAB_EFFECT_SAMPLE_RATE_HZ 96000U
 #define SAB_EFFECT_SAMPLE_RATE_HZ 96000U
 #endif
 
@@ -21,6 +22,7 @@ Generated on: 2024.11.28. */
 #include "stdint.h"
 #include "sab_intercom.h"
 #include "main.h"
+#include "SAB_fx_block.h"
 
 // Generated effect libs
 #include "SAB_delay.h"
@@ -97,17 +99,7 @@ typedef enum {
     PHASE90
 } EffectType;
 
-volatile typedef struct{
-	int32_t in1_i32;
-	int32_t in2_i32;
-	int32_t in3_i32;
-	int32_t in4_i32;
-
-	int32_t out1_i32;
-	int32_t out2_i32;
-	int32_t out3_i32;
-	int32_t out4_i32;
-}SAB_IO_HADRWARE_BUFFERS;
+typedef SAB_audio_block SAB_IO_HADRWARE_BUFFERS;
 
 typedef struct preset_bypasses_st{
 	sab_loopbypass_tun 	loop_bypass_un;
@@ -178,12 +170,10 @@ void SAB_fx_manager_init( SAB_fx_manager_tst* self, sab_intercom_tst* intercom_p
 void SAB_fx_manager_deinit( SAB_fx_manager_tst* self);
 
 // Process Function for SAB_fx_manager_tst
-void SAB_fx_manager_process( SAB_fx_manager_tst* self);
+void SAB_fx_manager_process(SAB_fx_manager_tst *self, unsigned count);
 
-/* Per-block CPU cycle accounting for SAB_fx_manager_process. The DWT CYCCNT
- * bracket lives in main.c (it wraps the process call); this getter reports
- * *avg_out = mean cycles/block since boot, *peak_out = max, *last_out = most
- * recent. Implemented in main.c; used by the CDC handler for GET_CPULOAD. */
+/* GET_CPULOAD retains cycles per sample: headroom, peak and last are
+ * block measurements normalized by that block's frame count. */
 void SAB_fx_get_cpu_cycles(uint32_t *avg_out, uint32_t *peak_out, uint32_t *last_out);
 
 void init_effect_chain(GuitarEffect** chain, EffectType* fx_chain, int chain_length);

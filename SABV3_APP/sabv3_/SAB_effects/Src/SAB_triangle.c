@@ -1,4 +1,5 @@
 #include "SAB_triangle.h"
+#include "SAB_fx_block.h"
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -8,8 +9,7 @@
 
 #define TRIANGLE_SAMPLE_RATE ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 #define TRIANGLE_DETECTOR_RATE 4000U
-#define TRIANGLE_INT32_SCALE 2147483648.0f
-#define TRIANGLE_INT32_MAX 2147483520.0f
+#define TRIANGLE_POSITIVE_LIMIT (SAB_FX_PCM_POSITIVE_MAX / SAB_FX_PCM_FULL_SCALE)
 #define TRIANGLE_PI 3.14159265358979323846f
 #define TRIANGLE_FFT_MASK (SAB_TRIANGLE_FFT_SIZE - 1U)
 #define TRIANGLE_ANALYSIS_HOP 128U
@@ -265,60 +265,69 @@ void SAB_triangle_init(SAB_triangle_tst *self)
     self->volume = 2.0f * (200.0f / 255.0f);
 }
 
+void SAB_triangle_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_triangle_tst *self = state;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input = block_in[frame];
+        float normalized = isfinite(input) ? input : 0.0f;
+        if (normalized > 1.0f) normalized = 1.0f;
+        if (normalized < -1.0f) normalized = -1.0f;
+
+        float detector = SAB_biquad_process(&self->detector_lpf[0], normalized);
+        detector = SAB_biquad_process(&self->detector_lpf[1], detector);
+        if (++self->decimator >= SAB_EFFECT_SAMPLE_RATE_HZ / TRIANGLE_DETECTOR_RATE) {
+            self->decimator = 0U;
+            self->input_ring[self->ring_write] = detector;
+            self->ring_write = (self->ring_write + 1U) & TRIANGLE_FFT_MASK;
+            if (self->samples_seen < SAB_TRIANGLE_FFT_SIZE) ++self->samples_seen;
+            if (self->samples_since_analysis < TRIANGLE_ANALYSIS_HOP)
+                ++self->samples_since_analysis;
+            if (self->samples_seen == SAB_TRIANGLE_FFT_SIZE &&
+                self->samples_since_analysis >= TRIANGLE_ANALYSIS_HOP) {
+                self->samples_since_analysis = 0U;
+                analyze_spectrum(self);
+                update_voice_targets(self);
+            }
+        }
+
+        if (self->last_volume != self->intercom_parameters_aun[0].value_u8) {
+            self->last_volume = self->intercom_parameters_aun[0].value_u8;
+            self->volume = 2.0f * ((float)self->last_volume / 255.0f);
+        }
+
+        float output = 0.0f;
+        unsigned active = 0U;
+        for (unsigned voice = 0U; voice < SAB_TRIANGLE_MAX_VOICES; ++voice) {
+            const float target = self->voice_target_frequency[voice];
+            if (target > 0.0f) {
+                if (self->voice_frequency[voice] <= 0.0f)
+                    self->voice_frequency[voice] = target;
+                else
+                    self->voice_frequency[voice] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (target - self->voice_frequency[voice]);
+                self->voice_gain[voice] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (1.0f - self->voice_gain[voice]);
+                ++active;
+            } else {
+                self->voice_gain[voice] *= 0.9995f;
+            }
+            if (self->voice_gain[voice] < 1e-5f || self->voice_frequency[voice] <= 0.0f)
+                continue;
+            self->voice_phase[voice] += self->voice_frequency[voice] / TRIANGLE_SAMPLE_RATE;
+            if (self->voice_phase[voice] >= 1.0f) self->voice_phase[voice] -= 1.0f;
+            output += (1.0f - 4.0f * fabsf(self->voice_phase[voice] - 0.5f)) * self->voice_gain[voice];
+        }
+        if (active > 1U) output /= sqrtf((float)active);
+        output *= self->volume;
+        if (!isfinite(output)) output = 0.0f;
+        if (output > TRIANGLE_POSITIVE_LIMIT) output = TRIANGLE_POSITIVE_LIMIT;
+        if (output < -1.0f) output = -1.0f;
+        block_out[frame] = output;
+    }
+}
+
 float SAB_triangle_process(SAB_triangle_tst *self, float input)
 {
-    float normalized = isfinite(input) ? input / TRIANGLE_INT32_SCALE : 0.0f;
-    if (normalized > 1.0f) normalized = 1.0f;
-    if (normalized < -1.0f) normalized = -1.0f;
-
-    float detector = SAB_biquad_process(&self->detector_lpf[0], normalized);
-    detector = SAB_biquad_process(&self->detector_lpf[1], detector);
-    if (++self->decimator >= SAB_EFFECT_SAMPLE_RATE_HZ / TRIANGLE_DETECTOR_RATE) {
-        self->decimator = 0U;
-        self->input_ring[self->ring_write] = detector;
-        self->ring_write = (self->ring_write + 1U) & TRIANGLE_FFT_MASK;
-        if (self->samples_seen < SAB_TRIANGLE_FFT_SIZE) ++self->samples_seen;
-        if (self->samples_since_analysis < TRIANGLE_ANALYSIS_HOP)
-            ++self->samples_since_analysis;
-        if (self->samples_seen == SAB_TRIANGLE_FFT_SIZE &&
-            self->samples_since_analysis >= TRIANGLE_ANALYSIS_HOP) {
-            self->samples_since_analysis = 0U;
-            analyze_spectrum(self);
-            update_voice_targets(self);
-        }
-    }
-
-    if (self->last_volume != self->intercom_parameters_aun[0].value_u8) {
-        self->last_volume = self->intercom_parameters_aun[0].value_u8;
-        self->volume = 2.0f * ((float)self->last_volume / 255.0f);
-    }
-
-    float output = 0.0f;
-    unsigned active = 0U;
-    for (unsigned voice = 0U; voice < SAB_TRIANGLE_MAX_VOICES; ++voice) {
-        const float target = self->voice_target_frequency[voice];
-        if (target > 0.0f) {
-            if (self->voice_frequency[voice] <= 0.0f)
-                self->voice_frequency[voice] = target;
-            else
-                self->voice_frequency[voice] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (target - self->voice_frequency[voice]);
-            self->voice_gain[voice] += (0.002f * SAB_EFFECT_LEGACY_RATE_RATIO) * (1.0f - self->voice_gain[voice]);
-            ++active;
-        } else {
-            self->voice_gain[voice] *= 0.9995f;
-        }
-        if (self->voice_gain[voice] < 1e-5f || self->voice_frequency[voice] <= 0.0f)
-            continue;
-        self->voice_phase[voice] += self->voice_frequency[voice] / TRIANGLE_SAMPLE_RATE;
-        if (self->voice_phase[voice] >= 1.0f) self->voice_phase[voice] -= 1.0f;
-        output += (1.0f - 4.0f * fabsf(self->voice_phase[voice] - 0.5f)) * self->voice_gain[voice];
-    }
-    if (active > 1U) output /= sqrtf((float)active);
-    output *= self->volume * TRIANGLE_INT32_SCALE;
-    if (!isfinite(output)) output = 0.0f;
-    if (output > TRIANGLE_INT32_MAX) output = TRIANGLE_INT32_MAX;
-    if (output < -TRIANGLE_INT32_SCALE) output = -TRIANGLE_INT32_SCALE;
-    return output;
+    return SAB_fx_process_pcm_sample(self, SAB_triangle_process_block, input, SAB_FX_UNIT);
 }
 
 void SAB_triangle_delete(SAB_triangle_tst *self)

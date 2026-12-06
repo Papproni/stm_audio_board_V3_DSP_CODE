@@ -1,5 +1,7 @@
 #include "SAB_biquad.h"
 #include <math.h>
+#include "SAB_tanh_lookup.h"
+#include "SAB_jcm800_tanh.inc"
 
 /* Normalize once at the interface; internal a1/a2 use subtraction. */
 static void coeffs_at_omega(float out[5], SAB_biquad_type_ten type,

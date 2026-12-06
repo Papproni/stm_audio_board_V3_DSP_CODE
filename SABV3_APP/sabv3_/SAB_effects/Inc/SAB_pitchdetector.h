@@ -6,16 +6,13 @@ Generated on: 2024.11.28. */
 
 #include "sab_intercom.h"
 #include "stdint.h"
+#include "arm_math.h"
 #define float32_t float
 
-#ifndef PITCH_DETECTOR_BUFFER_SIZE
-#define PITCH_DETECTOR_BUFFER_SIZE 25000
-#endif
-// Sliding-window re-detection stride (in new samples). Smaller = snappier readout, more CPU.
-// 1200 samples @ 48 kHz -> ~40 pitch updates/sec while keeping the full 25000-sample window.
-#ifndef PITCH_DETECTOR_UPDATE_STRIDE
-#define PITCH_DETECTOR_UPDATE_STRIDE 5000
-#endif
+#define PITCH_DETECTOR_BUFFER_SIZE 1024U
+#define PITCH_DETECTOR_MIN_LAG 12U
+#define PITCH_DETECTOR_MAX_LAG 150U
+
 // Effect: pitchdetector
 typedef struct {
     void (*init)(void*);           // Function pointer to initialize the effect
@@ -38,18 +35,16 @@ typedef struct {
     float32_t param_11_value;
     float32_t param_12_value;
 	
-    float32_t* input_raw_af32;   // SDRAM pool: one float/sample (allocated in SAB_pitchdetector_init)
-    float32_t* centered_f32;     // unused in active path - left NULL to conserve SDRAM
-    // float32_t input_fltrd_af32[PITCH_DETECTOR_BUFFER_SIZE];
-    // float32_t autocorr_af32[PITCH_DETECTOR_BUFFER_SIZE][2];
-
-    float32_t average_f32;
-    int input_raw_cntr_u32;
-    int update_cntr_u32;        // samples since last pitch re-detection (sliding window)
-	float32_t detected_freq_f32;
-    uint8_t*   sign_bits;        // SDRAM pool: one byte/sample (allocated in SAB_pitchdetector_init)
-
-
+    arm_biquad_casd_df1_inst_f32 input_lpf;
+    float32_t input_lpf_coeffs[5], input_lpf_state[4];
+    q7_t sign_windows[2][PITCH_DETECTOR_BUFFER_SIZE];
+    q31_t scores[PITCH_DETECTOR_MAX_LAG + 2U];
+    unsigned capture_bank, capture_count, decimation_phase;
+    unsigned lag, dot_offset;
+    q31_t dot_sum;
+    float32_t dc, peak, detected_freq_f32;
+    float32_t previous_centered, first_cross, last_cross, crossing_hz;
+    unsigned crossings;
 } SAB_pitchdetector_tst;
 
 

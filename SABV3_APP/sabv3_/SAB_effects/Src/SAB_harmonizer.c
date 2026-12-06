@@ -1,4 +1,7 @@
 #include "SAB_harmonizer.h"
+#include "SAB_fx_block.h"
+
+
 #include <string.h>
 
 static void update_controls(SAB_harmonizer_tst *self)
@@ -37,17 +40,24 @@ void SAB_harmonizer_init(SAB_harmonizer_tst *self)
     update_controls(self);
 }
 
+void SAB_harmonizer_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_harmonizer_tst *self = state;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input = block_in[frame];
+        for (unsigned i = 0; i < 6; ++i) {
+            if (self->last_controls[i] != self->intercom_parameters_aun[i].value_u8) {
+                update_controls(self);
+                break;
+            }
+        }
+        block_out[frame] = SAB_harmonizer_dsp_process(&self->dsp, input);
+    }
+}
+
 float SAB_harmonizer_process(SAB_harmonizer_tst *self, float input)
 {
-    for (unsigned i = 0; i < 6; ++i) {
-        if (self->last_controls[i] != self->intercom_parameters_aun[i].value_u8) {
-            update_controls(self);
-            break;
-        }
-    }
-    /* The manager supplies signed 32-bit codec samples as floats, not +/-1. */
-    return SAB_harmonizer_dsp_process(&self->dsp, input * (1.0f / 2147483648.0f))
-        * 2147483648.0f;
+    return SAB_fx_process_pcm_sample(self, SAB_harmonizer_process_block, input, SAB_FX_UNIT);
 }
 
 void SAB_harmonizer_delete(SAB_harmonizer_tst *self)

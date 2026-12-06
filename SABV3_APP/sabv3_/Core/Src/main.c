@@ -53,6 +53,7 @@
 #include "sdram_memory_handler.h"
 #include "sab_cdc_handler.h"
 #include "SAB_biquad.h"
+#include "sab_audio_tdm.h"
 #include "usbd_audio_if.h"
 
 // SAB specifics------END----
@@ -92,62 +93,102 @@ void PeriphCommonClock_Config(void);
 // IN2 - OUT1
 //
 
-// ADC4-ADC1 position in TDM I2S
-#define IN1_ADC_NUM 3
-#define IN2_ADC_NUM 2
-#define IN3_ADC_NUM 1
-#define IN4_ADC_NUM 0
-// DAC position in TDM I2S
-#define OUT1_DAC_NUM 7 // ok
-#define OUT2_DAC_NUM 6
-#define OUT3_DAC_NUM 4
-#define OUT4_DAC_NUM 5
+/* Each DMA half has whole 32-byte M7 cache lines, one per TDM frame. */
+__ALIGNED(32) uint32_t input_i2s_buffer_au32[SAB_TDM_DMA_WORDS];
+__ALIGNED(32) uint32_t output_i2s_buffer_au32[SAB_TDM_DMA_WORDS];
+_Static_assert((SAB_TDM_HALF_WORDS * sizeof(uint32_t)) % 32U == 0U,
+               "SAI ping-pong halves must not share cache lines");
 
-volatile uint8_t 			ADC_HALF_COMPLETE_FLAG = 0;
-volatile uint8_t 			DAC_HALF_COMPLETE_FLAG = 0;
-/* Each half is a dedicated Cortex-M7 D-cache line. */
-__ALIGNED(32) uint32_t input_i2s_buffer_au32[16];
-__ALIGNED(32) uint32_t output_i2s_buffer_au32[16];
+static SAB_IO_HADRWARE_BUFFERS effects_io_port;
+static int32_t rx_pending[4][SAB_EFFECT_MAX_BLOCK_SAMPLES];
+static uint32_t tx_pending[SAB_TDM_HALF_WORDS];
+static uint32_t tx_hold[SAB_TDM_SLOTS];
+static volatile uint8_t rx_ready;
+static volatile uint8_t tx_ready;
+static uint8_t tx_started;
+/* Debugger counters: late processing never silently overwrites a mailbox. */
+volatile uint32_t sab_audio_rx_overruns;
+volatile uint32_t sab_audio_tx_underruns;
+volatile uint32_t sab_audio_tx_dropped;
 
-SAB_IO_HADRWARE_BUFFERS effects_io_port;
-
-void HAL_SAI_TxCpltCallback(SAI_HandleTypeDef *hsai){
-	DAC_HALF_COMPLETE_FLAG = 0;
-	output_i2s_buffer_au32[8+OUT1_DAC_NUM] = effects_io_port.out1_i32>>8;
-	output_i2s_buffer_au32[8+OUT2_DAC_NUM] = effects_io_port.out2_i32>>8;
-	output_i2s_buffer_au32[8+OUT3_DAC_NUM] = effects_io_port.out3_i32>>8;
-	output_i2s_buffer_au32[8+OUT4_DAC_NUM] = effects_io_port.out4_i32>>8;
-  SCB_CleanDCache_by_Addr(&output_i2s_buffer_au32[8], sizeof(output_i2s_buffer_au32)/2);
-}
-void HAL_SAI_TxHalfCpltCallback(SAI_HandleTypeDef *hsai){
-	DAC_HALF_COMPLETE_FLAG = 1;
-	output_i2s_buffer_au32[OUT1_DAC_NUM] = effects_io_port.out1_i32>>8;
-	output_i2s_buffer_au32[OUT2_DAC_NUM] = effects_io_port.out2_i32>>8;
-	output_i2s_buffer_au32[OUT3_DAC_NUM] = effects_io_port.out3_i32>>8;
-	output_i2s_buffer_au32[OUT4_DAC_NUM] = effects_io_port.out4_i32>>8;
-  SCB_CleanDCache_by_Addr(output_i2s_buffer_au32, sizeof(output_i2s_buffer_au32)/2);
+/* Single producer/single consumer. The reader releases a mailbox only
+ * after copying it; a busy producer drops its new block instead of tearing. */
+static void audio_rx_complete(unsigned half)
+{
+    const uint32_t *words = &input_i2s_buffer_au32[half * SAB_TDM_HALF_WORDS];
+    if (rx_ready) {
+        ++sab_audio_rx_overruns;
+        return;
+    }
+    __DMB();
+    SCB_InvalidateDCache_by_Addr((void *)words, SAB_TDM_HALF_WORDS * sizeof(*words));
+    SAB_tdm_unpack(rx_pending, words, SAB_EFFECT_BLOCK_SAMPLES);
+    __DMB();
+    rx_ready = 1U;
 }
 
-volatile uint8_t 			ADC_READY_FLAG = 0;
-
-void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef *hsai){
-	ADC_HALF_COMPLETE_FLAG = 0;
-	ADC_READY_FLAG = 1;
-  SCB_InvalidateDCache_by_Addr(&input_i2s_buffer_au32[8], sizeof(input_i2s_buffer_au32)/2);
-	effects_io_port.in1_i32 = input_i2s_buffer_au32[8+IN1_ADC_NUM]<<8;
-	effects_io_port.in2_i32 = input_i2s_buffer_au32[8+IN2_ADC_NUM]<<8;
-	effects_io_port.in3_i32 = input_i2s_buffer_au32[8+IN3_ADC_NUM]<<8;
-	effects_io_port.in4_i32 = input_i2s_buffer_au32[8+IN4_ADC_NUM]<<8;
+static unsigned audio_take_input(void)
+{
+    if (!rx_ready) return 0U;
+    __DMB();
+    for (unsigned c = 0U; c < 4U; ++c) {
+        memcpy(effects_io_port.in[c], rx_pending[c],
+               SAB_EFFECT_BLOCK_SAMPLES * sizeof(rx_pending[0][0]));
+    }
+    __DMB();
+    rx_ready = 0U;
+    return 1U;
 }
-void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef *hsai){
-	ADC_HALF_COMPLETE_FLAG = 1;
-	ADC_READY_FLAG = 1;
 
-  SCB_InvalidateDCache_by_Addr(input_i2s_buffer_au32, sizeof(input_i2s_buffer_au32)/2);
-	effects_io_port.in1_i32 = input_i2s_buffer_au32[IN1_ADC_NUM]<<8;
-	effects_io_port.in2_i32 = input_i2s_buffer_au32[IN2_ADC_NUM]<<8;
-	effects_io_port.in3_i32 = input_i2s_buffer_au32[IN3_ADC_NUM]<<8;
-	effects_io_port.in4_i32 = input_i2s_buffer_au32[IN4_ADC_NUM]<<8;
+static void audio_publish_output(void)
+{
+    if (tx_ready) {
+        ++sab_audio_tx_dropped;
+        return;
+    }
+    __DMB();
+    SAB_tdm_pack(tx_pending, effects_io_port.out, SAB_EFFECT_BLOCK_SAMPLES);
+    __DMB();
+    tx_ready = 1U;
+}
+
+static void audio_tx_complete(unsigned half)
+{
+    uint32_t *words = &output_i2s_buffer_au32[half * SAB_TDM_HALF_WORDS];
+    if (tx_ready) {
+        __DMB();
+        memcpy(words, tx_pending, sizeof(tx_pending));
+        __DMB();
+        tx_ready = 0U;
+        memcpy(tx_hold, &words[SAB_TDM_HALF_WORDS - SAB_TDM_SLOTS], sizeof(tx_hold));
+        tx_started = 1U;
+    } else {
+        if (tx_started) ++sab_audio_tx_underruns;
+        /* Hold the most recent frame during a miss; don't replay an old block. */
+        for (unsigned i = 0; i < SAB_TDM_HALF_WORDS; i += SAB_TDM_SLOTS)
+            memcpy(&words[i], tx_hold, sizeof(tx_hold));
+    }
+    SCB_CleanDCache_by_Addr(words, SAB_TDM_HALF_WORDS * sizeof(*words));
+}
+
+void HAL_SAI_TxHalfCpltCallback(SAI_HandleTypeDef *hsai)
+{
+    if (hsai == &hsai_BlockA1) audio_tx_complete(0U);
+}
+
+void HAL_SAI_TxCpltCallback(SAI_HandleTypeDef *hsai)
+{
+    if (hsai == &hsai_BlockA1) audio_tx_complete(1U);
+}
+
+void HAL_SAI_RxHalfCpltCallback(SAI_HandleTypeDef *hsai)
+{
+    if (hsai == &hsai_BlockB1) audio_rx_complete(0U);
+}
+
+void HAL_SAI_RxCpltCallback(SAI_HandleTypeDef *hsai)
+{
+    if (hsai == &hsai_BlockB1) audio_rx_complete(1U);
 }
 
 #define ARRAY_SIZE 96000
@@ -164,28 +205,13 @@ void JumpToBootloader(void)
 sab_intercom_tst 	 intercom_st __attribute__((section(".noncacheable_data")));
 SAB_fx_manager_tst SAB_fx_manager_st;
 
-/* Per-sample CPU cycle accounting for SAB_fx_manager_process (DWT CYCCNT @
- * SystemCoreClock). Written each audio sample by the main loop's bracket around
- * the process call; read by the CDC handler via SAB_fx_get_cpu_cycles() for
- * GET_CPULOAD so the PC GUI can show a live CPU-load bar. */
+/* DWT tracks whole-block work. Normalize by the frame count to retain
+ * the existing cycles-per-sample telemetry and GUI budget. */
 static volatile uint32_t fx_start_cycles;
 static volatile uint32_t fx_end_cycles;
 static volatile uint32_t fx_last_cycles;
 static volatile uint32_t fx_min_cycles = 0xFFFFFFFFu;
 static volatile uint32_t fx_max_cycles = 0u;
-
-/* Headroom gauge, updated once per sample in the main loop. Each sample has a
- * cycle budget of 550 MHz divided by the configured sample rate. One SAI
- * sample arrives per DMA completion and the FX pass computes all four input
- * channels for that single sample, so its real-time ceiling is one sample period.
- * tc is the cycles that per-sample FX pass used. fx_ema_cycles is a short moving
- * average of tc (integer EMA, ~FX_EMA_DIV samples of smoothing); cpu_headroom is
- * the budget minus that average, so it reads as a live gauge:
- *   - CPU unused   -> tc small -> ema small -> headroom counts higher
- *   - CPU overused -> tc large -> ema large -> headroom counts lower (0 when the
- *                     average cost reaches the budget, i.e. sustained overrun)
- * GET_CPULOAD returns it in the "avg" slot; the host divides by the budget for a
- * 0..100% bar (full = lots of headroom, empty = pegged/overloaded). */
 #define FX_BLOCK_BUDGET_CYCLES SAB_EFFECT_CPU_CYCLES_PER_SAMPLE
 
 /* Keep the USB transport at its advertised 48 kHz. */
@@ -460,9 +486,13 @@ int main(void)
   MX_IWDG1_Init();
   /* USER CODE BEGIN 2 */
   HAL_TIM_Base_Start_IT(&htim2);
-  // init SAI interface
-	HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t*)output_i2s_buffer_au32, 	16);
-	HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t*)input_i2s_buffer_au32, 	16);
+  /* Arm the synchronous receiver before starting the master clocks. */
+  SCB_CleanInvalidateDCache_by_Addr(input_i2s_buffer_au32, sizeof(input_i2s_buffer_au32));
+  SCB_CleanDCache_by_Addr(output_i2s_buffer_au32, sizeof(output_i2s_buffer_au32));
+  if (HAL_SAI_Receive_DMA(&hsai_BlockB1, (uint8_t *)input_i2s_buffer_au32, SAB_TDM_DMA_WORDS) != HAL_OK ||
+      HAL_SAI_Transmit_DMA(&hsai_BlockA1, (uint8_t *)output_i2s_buffer_au32, SAB_TDM_DMA_WORDS) != HAL_OK) {
+    Error_Handler();
+  }
 
   /* Retry transient SPI/PLL startup failures; keep USB control available
    * for recovery if the codec never initializes. */
@@ -491,8 +521,8 @@ int main(void)
 	SAB_fx_manager_init(&SAB_fx_manager_st, &intercom_st, &effects_io_port, &fsw_btn_1_pressed, &fsw_btn_2_pressed);
 
 	// Light the footswitch LEDs for the loaded mode right away. fsw_leds_update
-	// normally runs from fsw_process(), which is gated on ADC_READY_FLAG (first
-	// audio callback) -- without this the LEDs stay dark until audio starts.
+	// normally runs from fsw_process(), which is gated on the first
+	// audio block -- without this the LEDs stay dark until audio starts.
 	fsw_leds_update(SAB_fx_manager_st.preset_mode_st.preset_mode_en, SAB_fx_manager_st.tuner_active_u8);
 	
     /* Enable the TRC (Trace) */
@@ -528,53 +558,38 @@ int main(void)
 	 	JumpToBootloader();
 	 }
 
-	   if(ADC_READY_FLAG){
-	 	  		  ADC_READY_FLAG = 0;
-	 	  	 	    fx_start_cycles = DWT->CYCCNT;
-    SAB_fx_manager_process(&SAB_fx_manager_st);
+      if (audio_take_input()) {
+        fx_start_cycles = DWT->CYCCNT;
+        SAB_fx_manager_process(&SAB_fx_manager_st, SAB_EFFECT_BLOCK_SAMPLES);
+        audio_publish_output();
+        for (unsigned i = 0; i < SAB_EFFECT_BLOCK_SAMPLES; ++i) {
+          const int32_t sample = effects_io_port.out[3][i];
 #if SAB_EFFECT_SAMPLE_RATE_HZ > 48000U
-    float capture = SAB_biquad_process(&usb_decimator[0], (float)effects_io_port.out4_i32);
-    capture = SAB_biquad_process(&usb_decimator[1], capture);
-    if (++usb_sample_phase == USB_CAPTURE_DIVIDER) {
-        usb_sample_phase = 0U;
-        capture = fminf(2147483520.0f, fmaxf(-2147483648.0f, capture));
-        USBD_AudioIF_CaptureTick((int32_t)capture);
-    }
+          float capture = SAB_biquad_process(&usb_decimator[0], (float)sample);
+          capture = SAB_biquad_process(&usb_decimator[1], capture);
+          if (++usb_sample_phase == USB_CAPTURE_DIVIDER) {
+            usb_sample_phase = 0U;
+            capture = fminf(2147483520.0f, fmaxf(-2147483648.0f, capture));
+            USBD_AudioIF_CaptureTick((int32_t)capture);
+          }
 #else
-    USBD_AudioIF_CaptureTick(effects_io_port.out4_i32);
+          USBD_AudioIF_CaptureTick(sample);
 #endif
-    fx_end_cycles = DWT->CYCCNT;
-    {
-        uint32_t tc = fx_end_cycles - fx_start_cycles;
+        }
+        fx_end_cycles = DWT->CYCCNT;
+        uint32_t tc = (fx_end_cycles - fx_start_cycles) / SAB_EFFECT_BLOCK_SAMPLES;
         fx_last_cycles = tc;
-        if (tc < fx_min_cycles) { fx_min_cycles = tc; }
-        if (tc > fx_max_cycles) { fx_max_cycles = tc; }
-        /* Headroom gauge: keep a short moving average of the per-sample cost,
-         * then report the budget minus that average. Counts higher while the FX
-         * pass is cheap (CPU unused) and lower while it's expensive (CPU
-         * overused); hits 0 only when the average cost reaches the budget.
-         * Integer EMA -- a zero step just holds the value when tc is steady. */
+        if (tc < fx_min_cycles) fx_min_cycles = tc;
+        if (tc > fx_max_cycles) fx_max_cycles = tc;
         int32_t diff = (int32_t)tc - (int32_t)fx_ema_cycles;
         int32_t step = diff / (int32_t)FX_EMA_DIV;
-        if (step != 0) { fx_ema_cycles = (uint32_t)((int32_t)fx_ema_cycles + step); }
+        if (step != 0) fx_ema_cycles = (uint32_t)((int32_t)fx_ema_cycles + step);
         int32_t hr = (int32_t)FX_BLOCK_BUDGET_CYCLES - (int32_t)fx_ema_cycles;
-        if (hr < 0) hr = 0;
-        cpu_headroom = hr;
-    }
-	 	 // Record the ending cycle count
-	 	    // endCycles = DWT->CYCCNT;
-
-	 	    // // Calculate the difference
-	 	    // totalCycles = endCycles - startCycles;
-
-	 	    // time_to_process_f32 = (float)totalCycles/550;
-	 	fsw_process(&SAB_fx_manager_st);
-
-
-
-	  }
+        cpu_headroom = hr < 0 ? 0 : hr;
+        fsw_process(&SAB_fx_manager_st);
+      }
       /* Handle serial commands when no audio sample is awaiting processing. */
-      if (!ADC_READY_FLAG)
+      if (!rx_ready)
       {
         sab_cdc_process();
         FW_Update_Process();

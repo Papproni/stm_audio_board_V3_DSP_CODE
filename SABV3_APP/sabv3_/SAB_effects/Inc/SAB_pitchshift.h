@@ -6,6 +6,7 @@ Generated on: 2024.11.28. */
 
 #include "sab_intercom.h"
 #include "stdint.h"
+#include "SAB_biquad.h"
 #define float32_t float
 
 // Effect: pitchshift
@@ -30,16 +31,14 @@ typedef struct {
     float32_t param_11_value;
     float32_t param_12_value;
 	float32_t Buf[10000];
-	int BufSize;
-	int Overlap;
-	int WtrP;
-	float Rd_P;
-	float CrossFade;
-	float Shift;
+	uint32_t BufSize, WtrP;
+	int32_t delay_phase, delay_step;
+	float fade_scale;
+	int shift_semitones;
+	SAB_biquad_tst antialias[2];
 
     float32_t vol_f32;
     float32_t mix_f32;
-    float32_t shift_f32;
 
 } SAB_pitchshift_tst;
 

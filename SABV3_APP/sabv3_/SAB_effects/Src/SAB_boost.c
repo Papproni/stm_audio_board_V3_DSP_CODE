@@ -2,6 +2,9 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_boost.h"
+#include "SAB_fx_block.h"
+
+
 #include <math.h> // Required for the log() function
 void SAB_boost_delete( SAB_boost_tst* self){
     // TODO
@@ -32,9 +35,22 @@ void SAB_boost_init( SAB_boost_tst* self){
 };
 
 // Process Function for SAB_boost_tst
-float32_t SAB_boost_process( SAB_boost_tst* self, float input_f32){
+void SAB_boost_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_boost_tst *self = state;
+    if (count == 0U) return;
     self->param_1_value = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8,0,5);
     self->boost_f32 = self->param_1_value;
-    return input_f32*self->boost_f32;
-};
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input_f32 = block_in[frame];
+        block_out[frame] = input_f32*self->boost_f32;
+    }
+}
+
+float32_t SAB_boost_process(SAB_boost_tst *self, float input_f32)
+{
+    float output;
+    SAB_boost_process_block(self, &input_f32, &output, 1U);
+    return output;
+}
 

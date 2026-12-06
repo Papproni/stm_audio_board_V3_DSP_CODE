@@ -13,8 +13,6 @@ typedef struct {
     fx_data_tst intercom_fx_data;
     sab_fx_param_tun intercom_parameters_aun[NUM_OF_MAX_PARAMS];
 
-    float32_t lfo_phase_f32;
-    float32_t lfo_phase_inc_f32;
     float32_t lfo_sine_f32;
     float32_t lfo_cosine_f32;
     float32_t lfo_sin_step_f32;

@@ -1,5 +1,7 @@
 /* Original algorithm, not a circuit simulation or captured amplifier. */
 #include "SAB_dumble.h"
+#include "SAB_fx_block.h"
+
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -7,7 +9,6 @@
 #include <stddef.h>
 #include <string.h>
 
-#define DUMBLE_SCALE 2147483648.0f
 #define DUMBLE_FS ((float)SAB_EFFECT_SAMPLE_RATE_HZ)
 
 static float bounded(float x, float lo, float hi)
@@ -20,6 +21,18 @@ static float soft(float x)
 {
     x = bounded(x, -3.0f, 3.0f);
     return x * (27.0f + x*x) / (27.0f + 9.0f*x*x);
+}
+
+/* Output saturator: exact unity below the knee, continuous slope at the knee,
+ * smooth rational approach to the ceiling. Keeps reconstruction ringing below
+ * the base-rate hard guard instead of letting that guard chop peaks. */
+static float saturate(float x, float knee, float ceiling)
+{
+    float a = fabsf(x);
+    if (a <= knee) return x;
+    float d = a - knee, span = ceiling - knee;
+    float y = knee + d * span / (span + d);
+    return x < 0.0f ? -y : y;
 }
 
 /* The six positions increase bandwidth clockwise. All designs run at init. */
@@ -36,20 +49,52 @@ static void read_controls(SAB_dumble_tst *self)
 {
     for (unsigned i=0; i<12; ++i) {
         float raw = self->intercom_parameters_aun[i].value_u8;
-        self->target[i] = i >= 8 ? (raw != 0.0f ? 1.0f : 0.0f) : raw;
+        const float target = i >= 8 ? (raw != 0.0f ? 1.0f : 0.0f) : raw;
+        if (target != self->target[i]) self->controls_settled = 0U;
+        self->target[i] = target;
     }
 }
 
-static void slew_filter(SAB_biquad_tst *f, const float c[5])
+static inline unsigned slew_value(float *value, float target)
+{
+    const float old = *value;
+    *value += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO) * (target - old);
+    return *value != old;
+}
+
+static unsigned slew_filter(SAB_biquad_tst *f, const float c[5])
 {
     /* CMSIS coefficients have inverted feedback signs. Convex interpolation
      * of these stable, low-Q denominators stays within the stability triangle.
      * Named fields avoid pointer arithmetic across separate struct members. */
-    f->b0 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(c[0]-f->b0);
-    f->b1 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(c[1]-f->b1);
-    f->b2 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(c[2]-f->b2);
-    f->a1 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(-c[3]-f->a1);
-    f->a2 += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(-c[4]-f->a2);
+    unsigned moving = slew_value(&f->b0, c[0]);
+    moving |= slew_value(&f->b1, c[1]);
+    moving |= slew_value(&f->b2, c[2]);
+    moving |= slew_value(&f->a1, -c[3]);
+    return moving | slew_value(&f->a2, -c[4]);
+}
+
+static void slew_controls(SAB_dumble_tst *self)
+{
+    unsigned moving = 0U;
+    for (unsigned i = 0; i < 12U; ++i)
+        moving |= slew_value(&self->smooth[i], self->target[i]);
+    const unsigned lo = ((unsigned)self->target[5] * 6U) >> 8;
+    const unsigned hi = ((unsigned)self->target[6] * 6U) >> 8;
+    moving |= slew_filter(&self->low, self->low_table[lo]);
+    moving |= slew_filter(&self->high, self->high_table[hi]);
+    const float *p = self->smooth;
+    self->bass_mix = tone_amount(p[1]) + 0.7f * p[9];
+    self->mid_mix = tone_amount(p[2]) + 0.2f * p[9];
+    self->treble_mix = tone_amount(p[3]) + 0.6f * p[8];
+    self->presence_mix = tone_amount(p[4]);
+    self->cab_mix = p[11];
+    const float gain = p[0] / 255.0f;
+    self->drive = (1.0f + 7.0f * gain * gain) * (1.0f + p[10]);
+    self->makeup = 1.0f / (1.0f + 0.8f * gain + 0.3f * p[10]);
+    self->volume = p[7] / 128.0f;
+    /* Stop only when every smoother reaches a floating-point fixed point. */
+    self->controls_settled = !moving;
 }
 
 void SAB_dumble_init(SAB_dumble_tst *self)
@@ -105,62 +150,70 @@ void SAB_dumble_init(SAB_dumble_tst *self)
     }
 }
 
+void SAB_dumble_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_dumble_tst *self = state;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float input = block_in[frame];
+        /* Poll at 1.5 kHz; smooth gains/mixes and stepped-filter coefficients
+         * every sample (~10 ms). No trigonometry, pow or allocation here. */
+        if ((self->control_tick++ & 31U) == 0U) read_controls(self);
+        if (!self->controls_settled) slew_controls(self);
+        /* Non-finite upstream samples must not poison the recursive state. */
+        float x = isfinite(input) ? bounded(input, -8.0f, 8.0f) : 0.0f;
+        x = SAB_biquad_process(&self->low, x);
+        float bass = SAB_biquad_process(&self->bass, x)-x;
+        float mid = SAB_biquad_process(&self->mid, x)-x;
+        float treble = SAB_biquad_process(&self->treble, x)-x;
+        x += self->bass_mix*bass + self->mid_mix*mid + self->treble_mix*treble;
+        x = SAB_biquad_process(&self->high, x);
+        const float drive = self->drive;
+        const float makeup = self->makeup;
+        float out = 0.0f;
+        for (unsigned phase=0; phase<2; ++phase) {
+            float v = phase == 0 ? 0.5f*(self->previous+x) : x;
+            for (unsigned i=0; i<2; ++i) v = SAB_biquad_process(&self->up[i],v);
+            const float split = (v-self->bass_split_state)*self->bass_split_g;
+            const float body = split+self->bass_split_state;
+            self->bass_split_state = body+split;
+            const float edge = v-body;
+            /* Give low fundamentals more swing before compression, while mids
+             * develop a rounded, asymmetric knee. No delayed dry bypass/crossover. */
+            v = 2.2f*(soft(body*drive/2.2f + 0.035f)-self->body_bias)
+              + 1.1f*(soft(edge*drive/1.1f + 0.12f)-self->edge_bias);
+            v = SAB_biquad_process(&self->interstage, v)*makeup;
+            /* Keep the pick transient: subtle recovery, not a heavy sag gate. */
+            float level = fabsf(body*drive);
+            self->envelope += (level > self->envelope ? 0.0035f : 0.00013f)*(level-self->envelope);
+            if (self->envelope > 0.6f) v /= 1.0f + 0.035f*(self->envelope-0.6f);
+            v += self->presence_mix*(SAB_biquad_process(&self->presence,v)-v);
+            /* Include presence/volume overload INSIDE the oversampled power knee.
+             * The final int32 guard is now a safety net, not the drive sound. */
+            v = 0.9f*soft((v*self->volume)/0.9f);
+            v += self->cab_mix*(SAB_biquad_process(&self->cab,v)-v);
+            /* Final soft ceiling INSIDE the oversampled path, before decimation:
+             * Butterworth reconstruction and the DC blocker ring on saturated
+             * plateaus; rounding peaks here keeps their overshoot under the
+             * base-rate guard so it never hard-chops audible samples. */
+            v = saturate(v, 0.75f, 0.85f);
+            for (unsigned i=0; i<2; ++i) v = SAB_biquad_process(&self->down[i],v);
+            out = v;
+        }
+        self->previous = x;
+        out = SAB_biquad_process(&self->dc, out);
+
+        /* VOL above unity can still push past the oversampled ceiling. Round the
+         * overshoot with a soft knee HERE (before the DC blocker has a chance to
+         * ring on hard steps) so the ±0.99 boundary below never hard-chops an
+         * audible sample; it stays a never-should-fire safety guard. */
+        out = saturate(out, 0.90f, 0.99f);
+        block_out[frame] = bounded(out, -0.99f, 0.99f);
+    }
+}
+
 float SAB_dumble_process(SAB_dumble_tst *self, float input)
 {
-    /* Poll at 1.5 kHz; smooth gains/mixes and stepped-filter coefficients
-     * every sample (~10 ms). No trigonometry, pow or allocation here. */
-    if ((self->control_tick++ & 31U) == 0U) read_controls(self);
-    for (unsigned i=0; i<12; ++i)
-        self->smooth[i] += (0.00208f * SAB_EFFECT_LEGACY_RATE_RATIO)*(self->target[i]-self->smooth[i]);
-    unsigned lo = ((unsigned)self->target[5]*6U) >> 8;
-    unsigned hi = ((unsigned)self->target[6]*6U) >> 8;
-    slew_filter(&self->low, self->low_table[lo]);
-    slew_filter(&self->high, self->high_table[hi]);
-    const float *p = self->smooth;
-    /* Non-finite upstream samples must not poison the recursive state. */
-    float x = isfinite(input) ? bounded(input / DUMBLE_SCALE, -8.0f, 8.0f) : 0.0f;
-    x = SAB_biquad_process(&self->low, x);
-    float bass = SAB_biquad_process(&self->bass, x)-x;
-    float mid = SAB_biquad_process(&self->mid, x)-x;
-    float treble = SAB_biquad_process(&self->treble, x)-x;
-    x += (tone_amount(p[1])+0.7f*p[9])*bass
-       + (tone_amount(p[2])+0.2f*p[9])*mid
-       + (tone_amount(p[3])+0.6f*p[8])*treble;
-    x = SAB_biquad_process(&self->high, x);
-    float gain = p[0]/255.0f;
-    float drive = (1.0f+7.0f*gain*gain)*(1.0f+p[10]);
-    /* More preamp gain means more breakup, not a mandatory output overload.
-     * The volume control remains independent of this gain compensation. */
-    float makeup = 1.0f / (1.0f + 0.8f*gain + 0.3f*p[10]);
-    float out = 0.0f;
-    for (unsigned phase=0; phase<2; ++phase) {
-        float v = phase == 0 ? 0.5f*(self->previous+x) : x;
-        for (unsigned i=0; i<2; ++i) v = SAB_biquad_process(&self->up[i],v);
-        const float split = (v-self->bass_split_state)*self->bass_split_g;
-        const float body = split+self->bass_split_state;
-        self->bass_split_state = body+split;
-        const float edge = v-body;
-        /* Give low fundamentals more swing before compression, while mids
-         * develop a rounded, asymmetric knee. No delayed dry bypass/crossover. */
-        v = 2.2f*(soft(body*drive/2.2f + 0.035f)-self->body_bias)
-          + 1.1f*(soft(edge*drive/1.1f + 0.12f)-self->edge_bias);
-        v = SAB_biquad_process(&self->interstage, v)*makeup;
-        /* Keep the pick transient: subtle recovery, not a heavy sag gate. */
-        float level = fabsf(body*drive);
-        self->envelope += (level > self->envelope ? 0.0035f : 0.00013f)*(level-self->envelope);
-        v /= 1.0f + 0.035f*fmaxf(self->envelope-0.6f, 0.0f);
-        v += tone_amount(p[4])*(SAB_biquad_process(&self->presence,v)-v);
-        /* Include presence/volume overload INSIDE the oversampled power knee.
-         * The final int32 guard is now a safety net, not the drive sound. */
-        v = 0.9f*soft((v*(p[7]/128.0f))/0.9f);
-        v += p[11]*(SAB_biquad_process(&self->cab,v)-v);
-        for (unsigned i=0; i<2; ++i) v = SAB_biquad_process(&self->down[i],v);
-        out = v;
-    }
-    self->previous = x;
-    out = SAB_biquad_process(&self->dc, out);
-
-    return bounded(out, -0.99f, 0.99f) * DUMBLE_SCALE;
+    return SAB_fx_process_pcm_sample(self, SAB_dumble_process_block, input, SAB_FX_UNIT);
 }
 
 void SAB_dumble_delete(SAB_dumble_tst *self)

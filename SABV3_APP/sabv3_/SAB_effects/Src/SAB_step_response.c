@@ -1,6 +1,7 @@
 /* ImRe: original filter-based cabinet approximations, not captured IRs.
  * Historical file/type names are retained for existing effect integration. */
 #include "SAB_step_response.h"
+#include "SAB_fx_block.h"
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
@@ -8,7 +9,6 @@
 #include <stddef.h>
 #include <string.h>
 
-#define CAB_SCALE 2147483648.0f
 #define CAB_SLEW 0.00208f
 
 /* Voicing choices, not measurements of named commercial cabinets. */
@@ -54,6 +54,18 @@ static void apply_coefficients(SAB_biquad_tst *f,const float c[5],float amount)
     f->a2+=amount*(-c[4]-f->a2);
 }
 
+/* Output saturator: exact unity below the knee, continuous slope at the knee,
+ * smooth rational approach to the ceiling. Replaces the hard ±0.99 chop that
+ * clicked on every waveform peak of a distorted input. */
+static float saturate(float x,float knee,float ceiling)
+{
+    float a=fabsf(x);
+    if (a<=knee) return x;
+    float d=a-knee, span=ceiling-knee;
+    float y=knee+d*span/(span+d);
+    return x<0.0f ? -y : y;
+}
+
 static void design_profile(SAB_step_response_tst *self,unsigned index)
 {
     const cabinet_profile_t *p=&profiles[index];
@@ -64,7 +76,7 @@ static void design_profile(SAB_step_response_tst *self,unsigned index)
     SAB_biquad_coeffs(c[2],SAB_BIQUAD_PEAK,fs,p->body_hz,0.8f,p->body_db);
     SAB_biquad_coeffs(c[3],SAB_BIQUAD_PEAK,fs,p->mid_hz,0.85f,p->mid_db);
     SAB_biquad_coeffs(c[4],SAB_BIQUAD_PEAK,fs,p->upper_hz,1.0f,p->upper_db);
-    SAB_biquad_coeffs(c[5],SAB_BIQUAD_PEAK,fs,p->notch_hz,3.0f,p->notch_db);
+    SAB_biquad_coeffs(c[5],SAB_BIQUAD_PEAK,fs,p->notch_hz,1.5f,p->notch_db);
     SAB_biquad_coeffs(c[6],SAB_BIQUAD_LPF,fs,p->lp,0.5411961f,0);
     SAB_biquad_coeffs(c[7],SAB_BIQUAD_LPF,fs,p->lp,1.3065630f,0);
 }
@@ -129,22 +141,43 @@ static float slew_gain(float current,float target)
     return next;
 }
 
-float SAB_step_response_process(SAB_step_response_tst *self,float input)
+void SAB_step_response_process_block(void *state, const float *block_in, float *block_out, unsigned count)
 {
+    SAB_step_response_tst *self = state;
+    if (count == 0U) return;
     update_selection(self);
-    self->input_gain_f32=slew_gain(self->input_gain_f32,(float)self->intercom_parameters_aun[0].value_u8*(2.0f/255.0f));
-    self->output_gain_f32=slew_gain(self->output_gain_f32,(float)self->intercom_parameters_aun[1].value_u8*(2.0f/255.0f));
-    float x=isfinite(input) ? fmaxf(-8.0f,fminf(8.0f,input/CAB_SCALE)) : 0.0f;
-    x*=self->input_gain_f32;
-    /* One signal chain, no mixing of enabled cabinet buttons. Coefficient
-     * interpolation preserves state and stays in the denominator stability
-     * triangle. All designs are prepared at init, not on the audio/IRQ path. */
-    for (unsigned i=0;i<SAB_CAB_FILTERS;++i) {
-        apply_coefficients(&self->filters[i],self->coefficients[self->cab_preset_en][i],CAB_SLEW);
-        x=SAB_biquad_process(&self->filters[i],x);
+    const float input_target = (float)self->intercom_parameters_aun[0].value_u8 * (2.0f / 255.0f);
+    const float output_target = (float)self->intercom_parameters_aun[1].value_u8 * (2.0f / 255.0f);
+    for (unsigned i = 0; i < count; ++i) {
+        const float input = block_in[i];
+        float x = isfinite(input) ? fmaxf(-8.0f, fminf(8.0f, input)) : 0.0f;
+        self->input_gain_f32 = slew_gain(self->input_gain_f32, input_target);
+        block_out[i] = x * (self->input_gain_f32 * CAB_HEADROOM);
     }
-    x*=self->output_gain_f32;
-    return fmaxf(-0.99f,fminf(0.99f,x))*CAB_SCALE;
+    /* Run the independent filter stages across the array. Coefficients
+     * still slew once per frame inside each stage. */
+    for (unsigned stage = 0; stage < SAB_CAB_FILTERS; ++stage) {
+        if (stage == SAB_CAB_FILTERS - 2U) {
+            for (unsigned i = 0; i < count; ++i)
+                block_out[i] = saturate(block_out[i], 0.75f, 0.90f);
+        }
+        SAB_biquad_tst *filter = &self->filters[stage];
+        const float *target = self->coefficients[self->cab_preset_en][stage];
+        for (unsigned i = 0; i < count; ++i) {
+            apply_coefficients(filter, target, CAB_SLEW);
+            block_out[i] = SAB_biquad_process(filter, block_out[i]);
+        }
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        self->output_gain_f32 = slew_gain(self->output_gain_f32, output_target);
+        const float x = saturate(block_out[i] * self->output_gain_f32, 0.85f, 0.99f);
+        block_out[i] = fmaxf(-0.99f, fminf(0.99f, x));
+    }
+}
+
+float SAB_step_response_process(SAB_step_response_tst *self, float input)
+{
+    return SAB_fx_process_pcm_sample(self, SAB_step_response_process_block, input, SAB_FX_UNIT);
 }
 
 void SAB_step_response_delete(SAB_step_response_tst *self)

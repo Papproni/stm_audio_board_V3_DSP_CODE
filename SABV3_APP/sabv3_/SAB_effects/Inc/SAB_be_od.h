@@ -26,7 +26,9 @@ typedef struct {
     SAB_biquad_tst bass_table[SAB_BE_OD_FILTER_STEPS + 1U];
     float smooth[7], target[7];
     float previous_input;
+    float stage2_gain, stage4_gain, volume;
     unsigned control_tick;
+    unsigned controls_settled;
 } SAB_be_od_tst;
 
 /* 48 kHz int32-scale-float interface. All mutable state is inline. */

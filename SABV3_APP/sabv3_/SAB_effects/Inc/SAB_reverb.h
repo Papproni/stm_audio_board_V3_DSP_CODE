@@ -8,7 +8,7 @@ Generated on: 2024.11.28. */
 #include "stdint.h"
 #define float32_t float
 
-#define reverb_scale 1
+#define reverb_scale 4
 #define l_CB0 3460*reverb_scale
 #define l_CB1 2988*reverb_scale
 #define l_CB2 3882*reverb_scale

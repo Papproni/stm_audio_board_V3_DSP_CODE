@@ -2,10 +2,12 @@
 Generated on: 2024.11.29. */
 
 #include "SAB_mark2c.h"
+#include "SAB_fx_block.h"
 #define SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_fx_manager.h"
 #undef SAB_FX_MANAGER_RATE_ONLY
 #include "SAB_biquad.h"
+#include "SAB_tanh_lookup.h"
 #include <math.h>
 #include "arm_math.h"
 
@@ -25,17 +27,13 @@ static inline float32_t dB_to_linear(float32_t db)
 }
 
 
-static inline float32_t fast_tanh_f32(float32_t x)
-{
-    float32_t x2 = x * x;
-    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
-}
+
 // Update tone stack coefficients if any of TREB/MID/BASS raw changed
-static void mark2c_update_tonestack_coeffs(SAB_mark2c_tst* self)
+static void mark2c_update_tonestack_coeffs(SAB_mark2c_tst *self, const uint8_t *raw)
 {
-    uint8_t treb_raw = self->intercom_parameters_aun[2].value_u8;
-    uint8_t mid_raw  = self->intercom_parameters_aun[1].value_u8;
-    uint8_t bass_raw = self->intercom_parameters_aun[0].value_u8;
+    uint8_t treb_raw = raw[2];
+    uint8_t mid_raw  = raw[1];
+    uint8_t bass_raw = raw[0];
 
     if (treb_raw == self->last_treb_raw_u8 &&
         mid_raw  == self->last_mid_raw_u8  &&
@@ -61,13 +59,13 @@ static void mark2c_update_tonestack_coeffs(SAB_mark2c_tst* self)
 }
 
 // Update GEQ biquads if any slider changed
-static void mark2c_update_geq_coeffs(SAB_mark2c_tst* self)
+static void mark2c_update_geq_coeffs(SAB_mark2c_tst *self, const uint8_t *raw)
 {
-    uint8_t raw80   = self->intercom_parameters_aun[6].value_u8;
-    uint8_t raw240  = self->intercom_parameters_aun[7].value_u8;
-    uint8_t raw750  = self->intercom_parameters_aun[8].value_u8;
-    uint8_t raw2200 = self->intercom_parameters_aun[9].value_u8;
-    uint8_t raw6600 = self->intercom_parameters_aun[10].value_u8;
+    uint8_t raw80   = raw[6];
+    uint8_t raw240  = raw[7];
+    uint8_t raw750  = raw[8];
+    uint8_t raw2200 = raw[9];
+    uint8_t raw6600 = raw[10];
 
     if (raw80   == self->last_geq_raw_u8[0] &&
         raw240  == self->last_geq_raw_u8[1] &&
@@ -97,9 +95,9 @@ static void mark2c_update_geq_coeffs(SAB_mark2c_tst* self)
 }
 
 // Update presence shelf biquad if presence changed
-static void mark2c_update_presence_coeffs(SAB_mark2c_tst* self)
+static void mark2c_update_presence_coeffs(SAB_mark2c_tst *self, const uint8_t *raw)
 {
-    uint8_t pres_raw = self->intercom_parameters_aun[11].value_u8;
+    uint8_t pres_raw = raw[11];
     if (pres_raw == self->last_presence_raw_u8) {
         return;
     }
@@ -130,21 +128,11 @@ static float32_t mark2c_coupling_process(SAB_mark2c_tst* self, float32_t x,
     return y;
 }
 
-float32_t mark2c_tonestack_process(SAB_mark2c_tst* self, float32_t x)
-{
-    // Update coefficients on knob change
-    mark2c_update_tonestack_coeffs(self);
-
-    float32_t out;
-    arm_biquad_cascade_df2T_f32(&self->tonestack, &x, &out, 1);
-    return out;
-}
-
 static float32_t mark2c_tube_stage(SAB_mark2c_tst* self, float32_t x,
                                     float32_t drive)
 {
     // Biased triode-like transfer, centered so silence produces no DC.
-    return (tanhf(x * drive + 0.15f) - self->triode_bias_out_f32) *
+    return (SAB_tanh_lookup(x * drive + 0.15f) - self->triode_bias_out_f32) *
            self->triode_linear_scale_f32;
 }
 
@@ -153,8 +141,6 @@ float32_t mark2c_softclip(SAB_mark2c_tst* self, float32_t x)
     return mark2c_tube_stage(self, x, 2.5f);
 }
 
-#define NORM_ADC_VAL 563647235.0f // Measured max abs value from 24-bit ADC (2^23 = 8388608)
-#define ADC_24_NORM   (1.0f / NORM_ADC_VAL)  // 1 / 2^23
 float32_t mark2c_asym_clip(SAB_mark2c_tst* self, float32_t x)
 {
     return mark2c_tube_stage(self, x * self->lead_drive_f32, 1.8f);
@@ -190,26 +176,6 @@ float32_t mark2c_cathode_soften(SAB_mark2c_tst* self, float32_t x)
 
     // Mix dry and low-passed for "softening"
     return y_lp;
-}
-
-float32_t mark2c_geq_process(SAB_mark2c_tst* self, float32_t x)
-{
-    // Update coefficients on slider change
-    mark2c_update_geq_coeffs(self);
-
-    float32_t out;
-    arm_biquad_cascade_df2T_f32(&self->geq, &x, &out, 1);
-    return out;
-}
-
-float32_t mark2c_presence_shelf(SAB_mark2c_tst* self, float32_t x)
-{
-    // Update only if presence knob changed
-    mark2c_update_presence_coeffs(self);
-
-    float32_t out;
-    arm_biquad_cascade_df2T_f32(&self->presence, &x, &out, 1);
-    return out;
 }
 
 // Keeley-style compression settings
@@ -253,7 +219,7 @@ float32_t mark2c_envelope_compress(SAB_mark2c_tst* self, float32_t x)
     float xa = x + TP_ASYM * x * x;
 
     // 4) soft clip
-    float y = tanhf(drive * xa);
+    float y = SAB_tanh_lookup(drive * xa);
 
     return y * TP_MAKEUP;
 }
@@ -294,7 +260,7 @@ void SAB_mark2c_init( SAB_mark2c_tst* self){
     memset(self->coupling_hpf_x1_f32, 0, sizeof(self->coupling_hpf_x1_f32));
     memset(self->coupling_hpf_y1_f32, 0, sizeof(self->coupling_hpf_y1_f32));
     self->coupling_hpf_a_f32 = expf(-2.0f * MARK2C_PI * MARK2C_COUPLING_HZ / MARK2C_FS);
-    self->triode_bias_out_f32 = tanhf(0.15f);
+    self->triode_bias_out_f32 = SAB_tanh_lookup(0.15f);
     self->triode_linear_scale_f32 = 1.0f /
         (1.0f - self->triode_bias_out_f32 * self->triode_bias_out_f32);
     self->presence_gain_f32 = 1.0f;
@@ -342,26 +308,32 @@ void SAB_mark2c_init( SAB_mark2c_tst* self){
 };
 
 // Process Function for SAB_mark2c_tst
-float32_t SAB_mark2c_process( SAB_mark2c_tst* self, float input_f32){
+void SAB_mark2c_process_block(void *state, const float *block_in, float *block_out, unsigned count)
+{
+    SAB_mark2c_tst *self = state;
+    if (count == 0U) return;
 
-    
-    
-    self->bass_db_f32      = conv_raw_to_param_value(self->intercom_parameters_aun[0].value_u8, -12.0f, 12.0f);
-    self->mid_db_f32       = conv_raw_to_param_value(self->intercom_parameters_aun[1].value_u8, -12.0f, 12.0f);
-    self->treb_db_f32      = conv_raw_to_param_value(self->intercom_parameters_aun[2].value_u8, -12.0f, 12.0f);
-    float32_t pre_position = (float32_t)self->intercom_parameters_aun[3].value_u8 / 255.0f;
-    float32_t lead_position = (float32_t)self->intercom_parameters_aun[4].value_u8 / 255.0f;
+    /* Snapshot the controls once so each cascade uses fixed coefficients
+     * for the whole block. The coefficient caches preserve filter history. */
+    uint8_t raw[NUM_OF_MAX_PARAMS];
+    for (unsigned i = 0; i < NUM_OF_MAX_PARAMS; ++i)
+        raw[i] = self->intercom_parameters_aun[i].value_u8;
+    self->bass_db_f32      = conv_raw_to_param_value(raw[0], -12.0f, 12.0f);
+    self->mid_db_f32       = conv_raw_to_param_value(raw[1], -12.0f, 12.0f);
+    self->treb_db_f32      = conv_raw_to_param_value(raw[2], -12.0f, 12.0f);
+    float32_t pre_position = (float32_t)raw[3] / 255.0f;
+    float32_t lead_position = (float32_t)raw[4] / 255.0f;
     self->gain_pre_f32     = pre_position * pre_position;
     self->lead_drive_f32   = 8.0f * lead_position;
-    self->master_f32       = conv_raw_to_param_value(self->intercom_parameters_aun[5].value_u8,  0.0f,   2.0f);
+    self->master_f32       = conv_raw_to_param_value(raw[5],  0.0f,   2.0f);
 
-    self->geq_80_db_f32    = conv_raw_to_param_value(self->intercom_parameters_aun[6].value_u8,  -12.0f, 12.0f);
-    self->geq_240_db_f32   = conv_raw_to_param_value(self->intercom_parameters_aun[7].value_u8,  -12.0f, 12.0f);
-    self->geq_750_db_f32   = conv_raw_to_param_value(self->intercom_parameters_aun[8].value_u8,  -12.0f, 12.0f);
-    self->geq_2200_db_f32  = conv_raw_to_param_value(self->intercom_parameters_aun[9].value_u8,  -12.0f, 12.0f);
-    self->geq_6600_db_f32  = conv_raw_to_param_value(self->intercom_parameters_aun[10].value_u8, -12.0f, 12.0f);
+    self->geq_80_db_f32    = conv_raw_to_param_value(raw[6],  -12.0f, 12.0f);
+    self->geq_240_db_f32   = conv_raw_to_param_value(raw[7],  -12.0f, 12.0f);
+    self->geq_750_db_f32   = conv_raw_to_param_value(raw[8],  -12.0f, 12.0f);
+    self->geq_2200_db_f32  = conv_raw_to_param_value(raw[9],  -12.0f, 12.0f);
+    self->geq_6600_db_f32  = conv_raw_to_param_value(raw[10], -12.0f, 12.0f);
     float32_t presence_position =
-        (float32_t)self->intercom_parameters_aun[11].value_u8 * (10.0f / 255.0f);
+        (float32_t)raw[11] * (10.0f / 255.0f);
     if (presence_position <= 3.0f) {
         self->presence_db_f32 = -6.0f + 2.0f * presence_position;
         self->presence_gain_f32 = 0.5f + presence_position / 6.0f;
@@ -369,32 +341,47 @@ float32_t SAB_mark2c_process( SAB_mark2c_tst* self, float input_f32){
         self->presence_db_f32 = (presence_position - 3.0f) * (6.0f / 7.0f);
         self->presence_gain_f32 = 1.0f + (presence_position - 3.0f) * (0.25f / 7.0f);
     }
-    
+    mark2c_update_tonestack_coeffs(self, raw);
+    mark2c_update_geq_coeffs(self, raw);
+    mark2c_update_presence_coeffs(self, raw);
 
-    float32_t x = isfinite(input_f32) ? input_f32 * ADC_24_NORM : 0.0f;
-    x = fminf(fmaxf(x, -3.81f), 3.81f);
-    x = mark2c_hpf_process(self, x);
-    x = mark2c_oversampled_tube(self, 0U, x, 1.0f, 2.5f); // V1A
-    x = mark2c_tonestack_process(self, x);         // TMB network approximation
-    x *= self->gain_pre_f32;                      // Volume 1
-    x = mark2c_oversampled_tube(self, 1U, x, 2.8f, 2.5f); // V1B
-    x = mark2c_coupling_process(self, x, 0);
-    x = mark2c_oversampled_tube(self, 2U, x, 1.5f, 2.5f); // recovery stage
-    x = mark2c_coupling_process(self, x, 1);
-    x = mark2c_oversampled_tube(self, 3U, x, self->lead_drive_f32,
-                                1.8f);              // Lead Drive / V3B
-    x = mark2c_coupling_process(self, x, 2);
-    x = mark2c_oversampled_tube(self, 4U, x, 2.0f, 2.5f); // V4A
-    x = mark2c_cathode_soften(self, x);
-    x = mark2c_geq_process(self, x);
-    x = mark2c_presence_shelf(self, x);
-    x *= self->presence_gain_f32;
-    x *= self->master_f32;
+    for (unsigned frame = 0; frame < count; ++frame) {
+        const float input = block_in[frame];
+        float x = isfinite(input) ? input : 0.0f;
+        x = fminf(fmaxf(x, -3.81f), 3.81f);
+        x = mark2c_hpf_process(self, x);
+        block_out[frame] = mark2c_oversampled_tube(self, 0U, x, 1.0f, 2.5f); // V1A
+    }
+    arm_biquad_cascade_df2T_f32(&self->tonestack, block_out, block_out, count);
 
-    float32_t output_f32 = x * NORM_ADC_VAL;
-    /* The effect manager stores the final chain sample in int32_t. */
-    if (output_f32 > 2147483520.0f) output_f32 = 2147483520.0f;
-    if (output_f32 < -2147483648.0f) output_f32 = -2147483648.0f;
-    return output_f32;
-};
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float x = block_out[frame] * self->gain_pre_f32;
+        x = mark2c_oversampled_tube(self, 1U, x, 2.8f, 2.5f); // V1B
+        x = mark2c_coupling_process(self, x, 0);
+        x = mark2c_oversampled_tube(self, 2U, x, 1.5f, 2.5f); // recovery stage
+        x = mark2c_coupling_process(self, x, 1);
+        x = mark2c_oversampled_tube(self, 3U, x, self->lead_drive_f32, 1.8f); // V3B
+        x = mark2c_coupling_process(self, x, 2);
+        x = mark2c_oversampled_tube(self, 4U, x, 2.0f, 2.5f); // V4A
+        block_out[frame] = mark2c_cathode_soften(self, x);
+    }
+    arm_biquad_cascade_df2T_f32(&self->geq, block_out, block_out, count);
+    arm_biquad_cascade_df2T_f32(&self->presence, block_out, block_out, count);
+
+    for (unsigned frame = 0; frame < count; ++frame) {
+        float x = block_out[frame];
+        x *= self->presence_gain_f32;
+        x *= self->master_f32;
+        float output = x;
+        /* Preserve the original output limiter in calibrated units. */
+        if (output > (SAB_FX_PCM_POSITIVE_MAX / SAB_FX_MARK2C_SCALE)) output = (SAB_FX_PCM_POSITIVE_MAX / SAB_FX_MARK2C_SCALE);
+        if (output < -(SAB_FX_PCM_FULL_SCALE / SAB_FX_MARK2C_SCALE)) output = -(SAB_FX_PCM_FULL_SCALE / SAB_FX_MARK2C_SCALE);
+        block_out[frame] = output;
+    }
+}
+
+float32_t SAB_mark2c_process(SAB_mark2c_tst *self, float input_f32)
+{
+    return SAB_fx_process_pcm_sample(self, SAB_mark2c_process_block, input_f32, SAB_FX_MARK2C_CALIBRATED);
+}
 
