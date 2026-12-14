@@ -57,6 +57,7 @@ Generated on: 2024.11.28. */
 #include "SAB_violin.h"
 #include "SAB_triangle.h"
 #include "SAB_phase90.h"
+#include "SAB_capture.h"
 #include "stdint.h"
 #include "arm_math.h"
 
@@ -96,7 +97,8 @@ typedef enum {
     BE_OD,
     VIOLIN,
     TRIANGLE,
-    PHASE90
+    PHASE90,
+    CAPTURE
 } EffectType;
 
 typedef SAB_audio_block SAB_IO_HADRWARE_BUFFERS;

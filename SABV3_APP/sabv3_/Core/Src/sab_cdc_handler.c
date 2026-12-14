@@ -23,7 +23,11 @@
 #include "SAB_fx_manager.h"
 #include "usbd_cdc_if.h"
 #include "sdram_memory_handler.h"
+#include "sab_profiler.h"
+#include "AD1939_driver.h"
 #include <string.h>
+
+extern uint32_t sab_audio_error_count(void);
 
 /* The intercom instance, defined in main.c (noncacheable section). */
 extern sab_intercom_tst intercom_st;
@@ -263,6 +267,29 @@ static void q_dispatch_frame(const uint8_t *frame)
         data[4] = intercom_st.info_un.dsp_info_st.dsp_fw_ver_major_u8;
         data[5] = intercom_st.info_un.dsp_info_st.dsp_fw_ver_minor_u8;
         q_send_response(cmd, SABQ_STATUS_OK, seq, data, sizeof(data));
+        break;
+    }
+
+    case SABQ_CMD_PROFILE_INFO:
+    case SABQ_CMD_PROFILE_BEGIN:
+    case SABQ_CMD_PROFILE_WRITE:
+    case SABQ_CMD_PROFILE_RUN:
+    case SABQ_CMD_PROFILE_STATUS:
+    case SABQ_CMD_PROFILE_READ:
+    case SABQ_CMD_PROFILE_CANCEL: {
+        uint8_t data[SABQ_MAX_PAYLOAD - 1U];
+        uint16_t n = 0U;
+        uint8_t status = (cmd == SABQ_CMD_PROFILE_RUN && ad1939_init_result != 0)
+            ? SABQ_STATUS_INTERNAL
+            : sab_profiler_command(cmd, payload, plen, data, &n,
+                                   HAL_GetTick(), sab_audio_error_count());
+        /* Legacy empty SABQ responses have no status byte. Give new commands
+         * an explicit status even when there's no data to return. */
+        if (n == 0U) {
+            data[0] = 0U;
+            n = 1U;
+        }
+        q_send_response(cmd, status, seq, data, n);
         break;
     }
 

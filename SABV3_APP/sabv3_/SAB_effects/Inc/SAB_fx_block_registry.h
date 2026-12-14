@@ -31,7 +31,8 @@
     X(BE_OD, SAB_be_od, SAB_FX_UNIT) \
     X(VIOLIN, SAB_violin, SAB_FX_UNIT) \
     X(TRIANGLE, SAB_triangle, SAB_FX_UNIT) \
-    X(PHASE90, SAB_phase90, SAB_FX_UNIT)
+    X(PHASE90, SAB_phase90, SAB_FX_UNIT) \
+    X(CAPTURE, SAB_capture, SAB_FX_UNIT)
 
 #define SAB_DECLARE_BLOCK(id, name, format) \
     void name##_process_block(void *state, const float *input, float *output, unsigned count);

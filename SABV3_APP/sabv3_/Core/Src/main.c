@@ -54,6 +54,7 @@
 #include "sab_cdc_handler.h"
 #include "SAB_biquad.h"
 #include "sab_audio_tdm.h"
+#include "sab_profiler.h"
 #include "usbd_audio_if.h"
 
 // SAB specifics------END----
@@ -106,10 +107,17 @@ static uint32_t tx_hold[SAB_TDM_SLOTS];
 static volatile uint8_t rx_ready;
 static volatile uint8_t tx_ready;
 static uint8_t tx_started;
+static uint8_t tx_profile_pending;
+static uint8_t tx_profile_hold;
 /* Debugger counters: late processing never silently overwrites a mailbox. */
 volatile uint32_t sab_audio_rx_overruns;
 volatile uint32_t sab_audio_tx_underruns;
 volatile uint32_t sab_audio_tx_dropped;
+
+uint32_t sab_audio_error_count(void)
+{
+    return sab_audio_rx_overruns + sab_audio_tx_underruns + sab_audio_tx_dropped;
+}
 
 /* Single producer/single consumer. The reader releases a mailbox only
  * after copying it; a busy producer drops its new block instead of tearing. */
@@ -140,7 +148,7 @@ static unsigned audio_take_input(void)
     return 1U;
 }
 
-static void audio_publish_output(void)
+static void audio_publish_output(unsigned profiling)
 {
     if (tx_ready) {
         ++sab_audio_tx_dropped;
@@ -148,6 +156,7 @@ static void audio_publish_output(void)
     }
     __DMB();
     SAB_tdm_pack(tx_pending, effects_io_port.out, SAB_EFFECT_BLOCK_SAMPLES);
+    tx_profile_pending = (uint8_t)profiling;
     __DMB();
     tx_ready = 1U;
 }
@@ -158,15 +167,20 @@ static void audio_tx_complete(unsigned half)
     if (tx_ready) {
         __DMB();
         memcpy(words, tx_pending, sizeof(tx_pending));
+        tx_profile_hold = tx_profile_pending;
         __DMB();
         tx_ready = 0U;
         memcpy(tx_hold, &words[SAB_TDM_HALF_WORDS - SAB_TDM_SLOTS], sizeof(tx_hold));
         tx_started = 1U;
     } else {
         if (tx_started) ++sab_audio_tx_underruns;
-        /* Hold the most recent frame during a miss; don't replay an old block. */
-        for (unsigned i = 0; i < SAB_TDM_HALF_WORDS; i += SAB_TDM_SLOTS)
-            memcpy(&words[i], tx_hold, sizeof(tx_hold));
+        /* Never sustain the last profiler sample if a block is missed. */
+        if (tx_profile_hold) {
+            memset(words, 0, SAB_TDM_HALF_WORDS * sizeof(*words));
+        } else {
+            for (unsigned i = 0; i < SAB_TDM_HALF_WORDS; i += SAB_TDM_SLOTS)
+                memcpy(&words[i], tx_hold, sizeof(tx_hold));
+        }
     }
     SCB_CleanDCache_by_Addr(words, SAB_TDM_HALF_WORDS * sizeof(*words));
 }
@@ -560,8 +574,15 @@ int main(void)
 
       if (audio_take_input()) {
         fx_start_cycles = DWT->CYCCNT;
-        SAB_fx_manager_process(&SAB_fx_manager_st, SAB_EFFECT_BLOCK_SAMPLES);
-        audio_publish_output();
+        const unsigned profiling = sab_profiler_process(effects_io_port.in[1], effects_io_port.out[0],
+                                                       sab_audio_error_count());
+        if (profiling) {
+          for (unsigned c = 1U; c < 4U; ++c)
+            memset(effects_io_port.out[c], 0, SAB_EFFECT_BLOCK_SAMPLES * sizeof(int32_t));
+        } else {
+          SAB_fx_manager_process(&SAB_fx_manager_st, SAB_EFFECT_BLOCK_SAMPLES);
+        }
+        audio_publish_output(profiling);
         for (unsigned i = 0; i < SAB_EFFECT_BLOCK_SAMPLES; ++i) {
           const int32_t sample = effects_io_port.out[3][i];
 #if SAB_EFFECT_SAMPLE_RATE_HZ > 48000U
@@ -588,6 +609,7 @@ int main(void)
         cpu_headroom = hr < 0 ? 0 : hr;
         fsw_process(&SAB_fx_manager_st);
       }
+      sab_profiler_service(HAL_GetTick());
       /* Handle serial commands when no audio sample is awaiting processing. */
       if (!rx_ready)
       {

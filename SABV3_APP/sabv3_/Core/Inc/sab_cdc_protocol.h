@@ -81,6 +81,15 @@ enum {
     SABQ_CMD_PRESET_RESTORE_CHUNK  = 0x2A, /* req: [offset:u32, <=480 bytes]*/
     SABQ_CMD_PRESET_RESTORE_COMMIT = 0x2B, /* req: empty -> verify + write */
     SABQ_CMD_PRESET_RESTORE_ABORT  = 0x2C, /* req: empty -> discard staged */
+
+    /* Pedal profiler: offline mono packed PCM24 at the native codec rate. */
+    SABQ_CMD_PROFILE_INFO   = 0x30,
+    SABQ_CMD_PROFILE_BEGIN  = 0x31,
+    SABQ_CMD_PROFILE_WRITE  = 0x32,
+    SABQ_CMD_PROFILE_RUN    = 0x33,
+    SABQ_CMD_PROFILE_STATUS = 0x34,
+    SABQ_CMD_PROFILE_READ   = 0x35,
+    SABQ_CMD_PROFILE_CANCEL = 0x36,
 };
 
 /* GET_CPULOAD reports the live effect-manager cycle budget. */

@@ -78,3 +78,17 @@ USER_OBJS += ./SAB_effects/Src/SAB_phase90.o
 C_DEPS += ./SAB_effects/Src/SAB_phase90.d
 endif
 -include ./SAB_effects/Src/SAB_phase90.d
+
+ifeq ($(filter ./Core/Src/sab_profiler.o,$(OBJS)),)
+OBJS += ./Core/Src/sab_profiler.o
+USER_OBJS += ./Core/Src/sab_profiler.o
+C_DEPS += ./Core/Src/sab_profiler.d
+endif
+-include ./Core/Src/sab_profiler.d
+
+ifeq ($(filter ./SAB_effects/Src/SAB_capture.o,$(OBJS)),)
+OBJS += ./SAB_effects/Src/SAB_capture.o
+USER_OBJS += ./SAB_effects/Src/SAB_capture.o
+C_DEPS += ./SAB_effects/Src/SAB_capture.d
+endif
+-include ./SAB_effects/Src/SAB_capture.d

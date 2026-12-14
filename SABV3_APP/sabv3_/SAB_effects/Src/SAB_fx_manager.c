@@ -61,6 +61,7 @@ uint32_t SAB_fx_slot_size_bytes(const SAB_fx_manager_tst *m, int slot)
         case VIOLIN:        return (uint32_t)sizeof(SAB_violin_tst);
         case TRIANGLE:      return (uint32_t)sizeof(SAB_triangle_tst);
         case PHASE90:       return (uint32_t)sizeof(SAB_phase90_tst);
+        case CAPTURE:       return (uint32_t)sizeof(SAB_capture_tst);
         default:            return 0U;
     }
 }
@@ -276,6 +277,14 @@ inline void init_effect_chain(GuitarEffect** chain, EffectType* fx_chain, int ch
                 chain[i]->delete = (void*)SAB_phase90_delete;
             }
             break;
+        case CAPTURE:
+            chain[i] = (GuitarEffect*)malloc(sizeof(SAB_capture_tst));
+            if (chain[i] != NULL) {
+                chain[i]->init = (void*)SAB_capture_init;
+                chain[i]->process = (void*)SAB_capture_process;
+                chain[i]->delete = (void*)SAB_capture_delete;
+            }
+            break;
         default:
             // TODO: ADD DUMMY DATA DEFINE HERE
              chain[i] = &DEFAULT_EMPTY_SLOT_FOR_FX_CHAIN;
@@ -351,6 +360,8 @@ EffectType get_fx_type(char* fx_name_char) {
         return TRIANGLE;
     } else if (strcmp(fx_name_char, "Phase90") == 0) {
         return PHASE90;
+    } else if (strcmp(fx_name_char, "Capture") == 0) {
+        return CAPTURE;
     } else {
         
         // Handle unknown effect types
