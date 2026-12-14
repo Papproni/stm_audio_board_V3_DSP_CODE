@@ -1141,6 +1141,19 @@ function bindCtl(root,i){
   });
 }
 function setActiveParam(i){state.activeParam=i;}
+const captureEQ=[['BASS','BASS','120 Hz low shelf'],['MID','MID','800 Hz bell'],['TREB','TREBLE','6.5 kHz high shelf'],['PRES','PRESENCE','3.2 kHz bell']];
+function captureBand(i){
+  const fx=state.selectedFx,rows=state.params[fx];
+  if(state.loops[Math.floor(fx/3)][fx%3].name!=='Capture')return null;
+  const pre=rows.findIndex(p=>p[2]==='PRE');
+  const band=captureEQ[i-pre-1];
+  return pre>=1&&band&&band[0]===rows[i][2]?band:null;
+}
+function potReadout(v,band){
+  if(!band)return v;
+  const raw=potToDev(v),db=12*(raw-128)/(raw<128?128:127);
+  return (db>0?'+':'')+db.toFixed(1)+' dB';
+}
 function nudgeTo(i,v){
   v=Math.max(0,Math.min(100,v));
   state.params[state.selectedFx][i][1]=v;
@@ -1148,7 +1161,7 @@ function nudgeTo(i,v){
   state.dragging.add(i);_pend.add(i);
   const k=state.paramEls[i].body.querySelector(".pot");
   if(k)k.style.setProperty("--val",v);
-  state.paramEls[i].val.textContent=v;
+  state.paramEls[i].val.textContent=potReadout(v,captureBand(i));
   scheduleFlush();
 }
 function nudgeParam(i,d){const c=state.params[state.selectedFx][i];nudgeTo(i,c[1]+d);}
@@ -1276,12 +1289,14 @@ function renderParams(){
       e.root.classList.toggle("has",desired!=="idle");
       e.builtAs=desired;
     }
-    e.name.textContent=name||"—";
+    const band=captureBand(i);
+    e.name.textContent=band?band[1]:name||"—";
+    e.name.title=band?`Post EQ · ${band[2]} · 50% is flat`:'';
     e.root.style.display=desired==="idle"?"none":"";
     e.root.classList.toggle("active",i===state.activeParam&&desired!=="idle");
     if(desired==="pot"){
       const k=e.body.querySelector(".pot");
-      if(!drag){k.style.setProperty("--val",val);e.val.textContent=state._reading?"…":val;}
+      if(!drag){k.style.setProperty("--val",val);e.val.textContent=state._reading?"…":potReadout(val,band);}
     }else if(desired==="btn"){
       const b=e.body.querySelector(".btnctl"),on=val!==0;
       b.classList.toggle("on",on);b.setAttribute("aria-checked",on);b.textContent=on?"ON":"OFF";

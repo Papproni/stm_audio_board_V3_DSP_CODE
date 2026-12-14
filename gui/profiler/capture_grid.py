@@ -15,7 +15,7 @@ class CaptureGrid:
             raise ValueError('Invalid or duplicate measured knob positions.')
         self.missing = sorted(set(map(tuple, points)) - set(rows))
         self.controls, self.axes = [], []
-        used = {'LEVL', 'PRE'}
+        used = {'LEVL', 'PRE', 'BASS', 'MID', 'TREB', 'PRES'}
         for i, name in enumerate(names):
             axis = tuple(sorted({p[i] for p in rows}))
             if len(axis) < 2:

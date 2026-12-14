@@ -65,6 +65,8 @@ def tracking(manifest,build,name):
              f"1% target: {sum(v<=.01 for v in scores)}/{len(scores)} scored takes · Best: {pct(min(scores,default=None))} · Worst: {pct(max(scores,default=None))}" if scores else 'No per-take scores saved.',
              f"Sample rate: {loop.get('sample_rate',manifest.get('sample_rate','—'))} Hz · Loopback: {loop.get('lag_samples','—')} samples",
              f"Firmware: {build.get('image','—')} · {build.get('bytes','—')} bytes"]
+    if build.get('post_eq'):
+        lines.append('Post EQ: '+build['post_eq'])
     if build.get('unusable_positions'):
         lines.append('Unusable positions: '+str(build['unusable_positions']))
     if build.get('mute_settings'):
@@ -95,6 +97,7 @@ def text_report(view):
 
 
 def write_build(out,manifest,data):
+    data['post_eq'] = 'Bass 120 Hz, Mid 800 Hz, Treble 6.5 kHz, Presence 3.2 kHz · ±12 dB · flat at 50%'
     # Publish build.json last: its presence tells the GUI the build is complete.
     (out/'result.txt').write_text(text_report(tracking(manifest,data,out.name)),encoding='utf-8')
     write_json(out/'build.json',data)

@@ -195,8 +195,8 @@ void SAB_capture_init(SAB_capture_tst *self) {
         add_parameter(&self->intercom_parameters_aun[i+1], (char *)knob_labels[i], PARAM_TYPE_POT, knob_default[i]);
 #endif
     add_parameter(&self->intercom_parameters_aun[PRE_SLOT], "PRE", PARAM_TYPE_POT, 128);
-    for (unsigned i = PRE_SLOT+1; i < NUM_OF_MAX_PARAMS; ++i)
-        add_parameter(&self->intercom_parameters_aun[i], "NONE", PARAM_TYPE_UNUSED, 0);
+    _Static_assert(PRE_SLOT+5U <= NUM_OF_MAX_PARAMS, "Capture EQ control slots");
+    SAB_capture_eq_init(self, PRE_SLOT+1U);
     memset(&self->model, 0, sizeof(self->model));
 #ifdef SAB_F3_AXES
     feedback_controls(self,0,1);
@@ -223,6 +223,7 @@ void SAB_capture_process_block(void *state, const float *input, float *output, u
         output[i] = self->pre_gain * fminf(1.0f, fmaxf(-1.0f, x));
     }
     feedback3_block(&self->model, output, count);
+    SAB_capture_eq_block(self, output, count);
     for (unsigned i = 0; i < count; ++i) {
         self->level += (level - self->level) * 0.001301236f;
         const float y = self->level * output[i];
