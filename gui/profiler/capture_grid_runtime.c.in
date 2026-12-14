@@ -1,0 +1,175 @@
+/* Generated-build runtime; uses the regular Capture effect ABI. */
+#define SAB_PROFILE_MODEL_DATA
+#include "SAB_capture.h"
+#include "SAB_fx_block.h"
+#define SAB_FX_MANAGER_RATE_ONLY
+#include "SAB_fx_manager.h"
+#if SAB_EFFECT_SAMPLE_RATE_HZ != 96000U
+#error The generated Capture model requires a 96 kHz build.
+#endif
+#define CAPTURE_PRE_SLOT (1U + SAB_CAPTURE_CONTROLS)
+_Static_assert(CAPTURE_PRE_SLOT < NUM_OF_MAX_PARAMS, "Capture control slots");
+
+static inline float capture_bound(float x, float hi)
+{
+    return x > hi ? hi : (x < -1.0f ? -1.0f : x);
+}
+
+static void mix_controls(SAB_capture_tst *self)
+{
+    unsigned base = 0, step = 1, stride[SAB_CAPTURE_CONTROL_STORAGE];
+    float frac[SAB_CAPTURE_CONTROL_STORAGE];
+    for (unsigned j = SAB_CAPTURE_CONTROLS; j > 0U; --j) {
+        unsigned k = j-1U, n = sab_profile_axis_sizes[k];
+        const uint8_t *axis = sab_profile_axes[k];
+        float pct = fminf(axis[n-1U], fmaxf(axis[0], self->raw[k]));
+        unsigned hi = 1U;
+        while (hi+1U < n && pct > axis[hi]) ++hi;
+        frac[k] = (pct-axis[hi-1U])/(axis[hi]-axis[hi-1U]);
+        stride[k] = step;
+        base += (hi-1U)*step;
+        step *= n;
+    }
+    SAB_capture_model *t = &self->target;
+    memset(t, 0, sizeof(*t));
+    for (unsigned corner = 0; corner < (1U << SAB_CAPTURE_CONTROLS); ++corner) {
+        float w = 1.0f;
+        unsigned idx = base;
+        for (unsigned k = 0; k < SAB_CAPTURE_CONTROLS; ++k) {
+            if (corner & (1U << k)) {
+                idx += stride[k];
+                w *= frac[k];
+            } else w *= 1.0f-frac[k];
+        }
+        if (w == 0.0f) continue;
+        const SAB_capture_model *m = &sab_profile_models[sab_profile_cells[idx]];
+        t->drive += w*m->drive;
+        t->gain += w*m->gain;
+        for (unsigned j = 0; j < SAB_PROFILE_STAGES; ++j)
+            for (unsigned i = 0; i < 5U; ++i) t->sos[j][i] += w*m->sos[j][i];
+        for (unsigned i = 0; i < SAB_PROFILE_LUT; ++i) t->lut[i] += w*m->lut[i];
+    }
+}
+
+/* The second-order Schur stability inequalities are linear in a1 and a2.
+ * Convex control interpolation and coefficient ramps preserve them. */
+static void slew_model(SAB_capture_tst *self, float w)
+{
+    const SAB_capture_model *t = &self->target;
+    self->drive += w*(t->drive-self->drive);
+    self->gain += w*(t->gain-self->gain);
+    for (unsigned i = 0; i < SAB_PROFILE_LUT; ++i) self->lut[i] += w*(t->lut[i]-self->lut[i]);
+    for (unsigned i = 0; i < SAB_PROFILE_STAGES; ++i) {
+        SAB_biquad_tst *f = &self->filters[i];
+        const float *p = t->sos[i];
+        f->b0 += w*(p[0]-f->b0);
+        f->b1 += w*(p[1]-f->b1);
+        f->b2 += w*(p[2]-f->b2);
+        f->a1 += w*(p[3]-f->a1);
+        f->a2 += w*(p[4]-f->a2);
+    }
+}
+
+void SAB_capture_init(SAB_capture_tst *self)
+{
+    strcpy(self->intercom_fx_data.name, "Capture");
+    self->intercom_fx_data.color[0] = 45;
+    self->intercom_fx_data.color[1] = 190;
+    self->intercom_fx_data.color[2] = 185;
+    self->intercom_fx_data.fx_state_en = FX_STATE_OFF;
+    add_parameter(&self->intercom_parameters_aun[0], "LEVL", PARAM_TYPE_POT, 128);
+    for (unsigned i = 0; i < SAB_CAPTURE_CONTROLS; ++i) {
+        char label[5];
+        memcpy(label, sab_profile_labels[i], sizeof(label));
+        add_parameter(&self->intercom_parameters_aun[i+1U], label, PARAM_TYPE_POT, sab_profile_defaults[i]);
+        self->raw[i] = sab_profile_defaults[i];
+    }
+    add_parameter(&self->intercom_parameters_aun[CAPTURE_PRE_SLOT], "PRE", PARAM_TYPE_POT, 128);
+    for (unsigned i = CAPTURE_PRE_SLOT+1U; i < NUM_OF_MAX_PARAMS; ++i)
+        add_parameter(&self->intercom_parameters_aun[i], "NONE", PARAM_TYPE_UNUSED, 0);
+    memset(self->filters, 0, sizeof(self->filters));
+    memset(self->lut, 0, sizeof(self->lut));
+    self->drive = self->gain = 0.0f;
+#ifdef SAB_CAPTURE_DYNAMIC
+    self->clip_envelope = 0.0f;
+#endif
+    mix_controls(self);
+    slew_model(self, 1.0f);
+    self->remaining = 0U;
+    self->pre_gain = 1.0f;
+    self->level = 1.0f;
+}
+
+void SAB_capture_process_block(void *state, const float *in, float *out, unsigned n)
+{
+    SAB_capture_tst *self = state;
+    if (!n) return;
+    unsigned changed = 0;
+    for (unsigned i = 0; i < SAB_CAPTURE_CONTROLS; ++i) {
+        uint8_t v = self->intercom_parameters_aun[i+1U].value_u8;
+        changed |= v != self->raw[i];
+        self->raw[i] = v;
+    }
+    if (changed) {
+        mix_controls(self);
+        self->remaining = 1536U;
+    }
+    if (self->remaining) {
+        unsigned step = n < self->remaining ? n : self->remaining;
+        slew_model(self, (float)step/self->remaining);
+        self->remaining -= step;
+    }
+    const float pre_target = SAB_capture_pre_target(self->intercom_parameters_aun[CAPTURE_PRE_SLOT].value_u8);
+    float pre_gain = self->pre_gain;
+    for (unsigned i = 0; i < n; ++i) {
+        float x = in[i];
+        uint32_t bits;
+        memcpy(&bits, &x, sizeof(bits));
+        if ((bits & 0x7FFFFFFFU) >= 0x7F800000U) x = 0.0f;
+        pre_gain += (pre_target - pre_gain) * 0.001301236f;
+        if (fabsf(pre_target - pre_gain) < 0.00002f) pre_gain = pre_target;
+        out[i] = pre_gain * capture_bound(x, 1.0f);
+    }
+    self->pre_gain = pre_gain;
+    for (unsigned j = 0; j < SAB_PROFILE_STAGES/2; ++j)
+        SAB_biquad_process_block(&self->filters[j], out, out, n);
+    const float center = 0.5f*(self->lut[SAB_PROFILE_LUT/2-1] + self->lut[SAB_PROFILE_LUT/2]);
+#ifdef SAB_CAPTURE_DYNAMIC
+    const float dynamic_center = 0.5f*(sab_dynamic_lut[SAB_DYNAMIC_LUT/2-1] + sab_dynamic_lut[SAB_DYNAMIC_LUT/2]);
+    float env = self->clip_envelope;
+#endif
+    for (unsigned i = 0; i < n; ++i) {
+        const float input = capture_bound(self->drive*out[i], 1.0f);
+        float u = (input+1.0f)*((SAB_PROFILE_LUT-1)*0.5f);
+        unsigned k = (unsigned)u;
+        if (k >= SAB_PROFILE_LUT-1U) k = SAB_PROFILE_LUT-2U;
+        out[i] = self->lut[k] + (u-k)*(self->lut[k+1U]-self->lut[k])-center;
+#ifdef SAB_CAPTURE_DYNAMIC
+        env += sab_dynamic_alpha*(fabsf(input)-env);
+        const float v = (input+1.0f)*((SAB_DYNAMIC_LUT-1)*0.5f);
+        unsigned j = (unsigned)v;
+        if (j >= SAB_DYNAMIC_LUT-1U) j = SAB_DYNAMIC_LUT-2U;
+        out[i] += env*(sab_dynamic_lut[j] + (v-j)*(sab_dynamic_lut[j+1U]-sab_dynamic_lut[j])-dynamic_center);
+#endif
+    }
+#ifdef SAB_CAPTURE_DYNAMIC
+    self->clip_envelope = env;
+#endif
+    for (unsigned j = SAB_PROFILE_STAGES/2; j < SAB_PROFILE_STAGES; ++j)
+        SAB_biquad_process_block(&self->filters[j], out, out, n);
+    float level = self->level;
+    const float target = self->intercom_parameters_aun[0].value_u8 / 128.0f;
+    for (unsigned i = 0; i < n; ++i) {
+        level += (target - level) * 0.001301236f;
+        if (fabsf(target-level) < 0.00002f) level = target;
+        out[i] = capture_bound(level*self->gain*out[i], 0.99999994f);
+    }
+    self->level = level;
+}
+
+float SAB_capture_process(SAB_capture_tst *self, float x)
+{
+    return SAB_fx_process_pcm_sample(self, SAB_capture_process_block, x, SAB_FX_UNIT);
+}
+
+void SAB_capture_delete(SAB_capture_tst *self) { (void)self; }

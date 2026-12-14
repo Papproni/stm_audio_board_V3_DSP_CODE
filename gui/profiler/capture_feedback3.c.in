@@ -1,0 +1,238 @@
+/* Fixed or adjustable Capture: parallel dry path + implicit feedback, 96 kHz only. */
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+#ifdef SAB_FIT_HOST
+#include "fit.h"
+#else
+#include "SAB_capture.h"
+#include "SAB_fx_block.h"
+#ifndef SAB_FX_MANAGER_RATE_ONLY
+#define SAB_FX_MANAGER_RATE_ONLY
+#endif
+#include "SAB_fx_manager.h"
+#include "SAB_generated_profile.h"
+#if SAB_EFFECT_SAMPLE_RATE_HZ != 96000U
+#error This Capture is calibrated for 96 kHz only.
+#endif
+
+#endif
+// Same three polyphase branches and sparse slow correction on host and target.
+static inline float high(Feedback3State *s, float x, int i) {
+    float y = hpcoef[i] * x + s->hp[i];
+    s->hp[i] += hpdelta[i] * y;
+    return y;
+}
+static inline float stage(Feedback3State *s, float x, int i) {
+#ifdef SAB_F3_AXES
+    const float *a = s->coeff[i];
+#else
+    const float *a = sos[i];
+#endif
+    float y = a[0] * x + s->z[i];
+    s->z[i] = a[1] * x - a[4] * y;
+    if (i == 5) {
+        s->z[i] += s->z[7];
+        s->z[7] = a[2] * x - a[5] * y;
+    }
+    return y;
+}
+static inline float clip(Feedback3State *s, float x) {
+#ifdef SAB_F3_AXES
+    const float *constants = s->gain;
+#endif
+    float q = constants[0] * x + s->hist;
+    union {
+        float f;
+        uint32_t u;
+    } bits = {16.f + fabsf(q)};
+    unsigned j = (bits.u - 0x41800000u) >> 15;
+    float w = (bits.u & 32767u) * (1.f / 32768.f);
+    const float *a = sab_feedback3_lut[q < 0];
+    if (j > 3327)
+        j = 3327;
+    float v = a[j] + w * (a[j + 1] - a[j]);
+    s->hist = constants[2] * v - constants[3] * s->hist;
+    return v;
+}
+static void feedback3_block(Feedback3State *s, float *buf, int n) {
+#ifdef SAB_F3_AXES
+    const float *constants = s->gain;
+    const float (*weights)[14] = s->correction;
+#endif
+    for (int t = 0; t < n; t++) {
+        float x = high(s, high(s, buf[t], 0), 1);
+        int i = s->i;
+        if (--i < 0)
+            i = 20;
+        s->i = i;
+        s->up[i] = s->up[i + 21] = x;
+        const float *u = s->up + i;
+        float sum = 0, avg[13] = {0};
+        int j = s->j - 3;
+        if (j < 0)
+            j += 66;
+        s->j = j;
+        float *ybuf = s->down + j;
+        {
+            float in = u[10] * poly[0][10];
+            float c = stage(s, stage(s, in, 0), 1), v = stage(s, c, 2), fb = clip(s, v),
+                  y = c + fb * constants[1];
+            for (int l = 3; l < 7; l++)
+                y = stage(s, y, l);
+            ybuf[3 - 1 - 0] = ybuf[66 + 3 - 1 - 0] = y * constants[4];
+            float b = fb * .2f, r = b * b;
+            float a[13] = {c,         v,        b,     r,     r * b, fabsf(b), r * r,
+                           r * r * b, fabsf(v), v * v, v * b, c * b, c * c};
+            for (int l = 0; l < 13; l++)
+                avg[l] += a[l];
+        }
+        {
+            float in = poly[1][5] * u[5] + poly[1][6] * u[6] + poly[1][7] * u[7] + poly[1][8] * u[8] +
+                       poly[1][9] * u[9] + poly[1][10] * u[10] + poly[1][11] * u[11] + poly[1][12] * u[12] +
+                       poly[1][13] * u[13] + poly[1][14] * u[14];
+            float c = stage(s, stage(s, in, 0), 1), v = stage(s, c, 2), fb = clip(s, v),
+                  y = c + fb * constants[1];
+            for (int l = 3; l < 7; l++)
+                y = stage(s, y, l);
+            ybuf[3 - 1 - 1] = ybuf[66 + 3 - 1 - 1] = y * constants[4];
+            float b = fb * .2f, r = b * b;
+            float a[13] = {c,         v,        b,     r,     r * b, fabsf(b), r * r,
+                           r * r * b, fabsf(v), v * v, v * b, c * b, c * c};
+            for (int l = 0; l < 13; l++)
+                avg[l] += a[l];
+        }
+        {
+            float in = poly[2][5] * u[5] + poly[2][6] * u[6] + poly[2][7] * u[7] + poly[2][8] * u[8] +
+                       poly[2][9] * u[9] + poly[2][10] * u[10] + poly[2][11] * u[11] + poly[2][12] * u[12] +
+                       poly[2][13] * u[13] + poly[2][14] * u[14];
+            float c = stage(s, stage(s, in, 0), 1), v = stage(s, c, 2), fb = clip(s, v),
+                  y = c + fb * constants[1];
+            for (int l = 3; l < 7; l++)
+                y = stage(s, y, l);
+            ybuf[3 - 1 - 2] = ybuf[66 + 3 - 1 - 2] = y * constants[4];
+            float b = fb * .2f, r = b * b;
+            float a[13] = {c,         v,        b,     r,     r * b, fabsf(b), r * r,
+                           r * r * b, fabsf(v), v * v, v * b, c * b, c * c};
+            for (int l = 0; l < 13; l++)
+                avg[l] += a[l];
+        }
+        const float *d = ybuf + 3 - 1;
+        sum = fir[10 * 3] * d[10 * 3];
+        sum += fir[16] * (d[16] + d[44]);
+        sum += fir[17] * (d[17] + d[43]);
+        sum += fir[19] * (d[19] + d[41]);
+        sum += fir[20] * (d[20] + d[40]);
+        sum += fir[22] * (d[22] + d[38]);
+        sum += fir[23] * (d[23] + d[37]);
+        sum += fir[25] * (d[25] + d[35]);
+        sum += fir[26] * (d[26] + d[34]);
+        sum += fir[28] * (d[28] + d[32]);
+        sum += fir[29] * (d[29] + d[31]);
+        int k = s->k;
+        for (int l = 0; l < 13; l++)
+            s->delay[k][l] = avg[l] * (1.f / 3);
+        if (++k == 11)
+            k = 0;
+        s->k = k;
+        float z = high(s, high(s, sum, 2), 3), out = z;
+
+#ifdef SAB_FIT_HOST
+        if (features) {
+            for (int l = 0; l < 13; l++)
+                features[14 * t + l] = s->delay[k][l];
+            features[14 * t + 13] = z;
+        }
+#endif
+        s->low[0] += alpha[0] * ((weights[0][2] * s->delay[k][2] + weights[0][13] * z) - s->low[0]);
+        out += s->low[0];
+        s->low[1] += alpha[1] * ((weights[1][2] * s->delay[k][2] + weights[1][13] * z) - s->low[1]);
+        out += s->low[1];
+        s->low[2] += alpha[2] *
+                     ((weights[2][0] * s->delay[k][0] + weights[2][5] * s->delay[k][5] + weights[2][13] * z) -
+                      s->low[2]);
+        out += s->low[2];
+        s->low[3] += alpha[3] * ((weights[3][4] * s->delay[k][4] + weights[3][13] * z) - s->low[3]);
+        out += s->low[3];
+        s->low[4] += alpha[4] * ((weights[4][0] * s->delay[k][0] + weights[4][2] * s->delay[k][2] +
+                                  weights[4][3] * s->delay[k][3] + weights[4][4] * s->delay[k][4] +
+                                  weights[4][6] * s->delay[k][6] + weights[4][7] * s->delay[k][7]) -
+                                 s->low[4]);
+        out += s->low[4];
+        s->low[5] += alpha[5] * ((weights[5][4] * s->delay[k][4] + weights[5][13] * z) - s->low[5]);
+        out += s->low[5];
+        s->low[6] += alpha[6] *
+                     ((weights[6][2] * s->delay[k][2] + weights[6][3] * s->delay[k][3] +
+                       weights[6][4] * s->delay[k][4] + weights[6][5] * s->delay[k][5] +
+                       weights[6][6] * s->delay[k][6] + weights[6][7] * s->delay[k][7] + weights[6][13] * z) -
+                      s->low[6]);
+        out += s->low[6];
+        buf[t] = out;
+    }
+}
+#ifdef SAB_FIT_HOST
+__declspec(dllexport) void render(float *x, int n, float *aux) {
+    Feedback3State s = {0};
+    features = aux;
+    feedback3_block(&s, x, n);
+    features = NULL;
+}
+#else
+#ifdef SAB_F3_AXES
+#define PRE_SLOT (SAB_F3_AXES+1U)
+#else
+#define PRE_SLOT 1U
+#endif
+void SAB_capture_init(SAB_capture_tst *self) {
+    strcpy(self->intercom_fx_data.name, "Capture");
+    self->intercom_fx_data.color[0] = 45;
+    self->intercom_fx_data.color[1] = 190;
+    self->intercom_fx_data.color[2] = 185;
+    self->intercom_fx_data.fx_state_en = FX_STATE_OFF;
+    add_parameter(&self->intercom_parameters_aun[0], "LEVL", PARAM_TYPE_POT, 128);
+#ifdef SAB_F3_AXES
+    for (unsigned i=0; i<SAB_F3_AXES; ++i)
+        add_parameter(&self->intercom_parameters_aun[i+1], (char *)knob_labels[i], PARAM_TYPE_POT, knob_default[i]);
+#endif
+    add_parameter(&self->intercom_parameters_aun[PRE_SLOT], "PRE", PARAM_TYPE_POT, 128);
+    for (unsigned i = PRE_SLOT+1; i < NUM_OF_MAX_PARAMS; ++i)
+        add_parameter(&self->intercom_parameters_aun[i], "NONE", PARAM_TYPE_UNUSED, 0);
+    memset(&self->model, 0, sizeof(self->model));
+#ifdef SAB_F3_AXES
+    feedback_controls(self,0,1);
+#endif
+    self->level = self->pre_gain = 1.0f;
+}
+
+void SAB_capture_process_block(void *state, const float *input, float *output, unsigned count) {
+    SAB_capture_tst *self = state;
+    if (!count)
+        return;
+#ifdef SAB_F3_AXES
+    feedback_controls(self,count,0);
+#endif
+    const float pre = SAB_capture_pre_target(self->intercom_parameters_aun[PRE_SLOT].value_u8);
+    const float level = self->intercom_parameters_aun[0].value_u8 * (1.0f / 128.0f);
+    for (unsigned i = 0; i < count; ++i) {
+        float x = input[i];
+        uint32_t bits;
+        memcpy(&bits, &x, sizeof(bits));
+        if ((bits & 0x7FFFFFFFU) >= 0x7F800000U)
+            x = 0.0f;
+        self->pre_gain += (pre - self->pre_gain) * 0.001301236f;
+        output[i] = self->pre_gain * fminf(1.0f, fmaxf(-1.0f, x));
+    }
+    feedback3_block(&self->model, output, count);
+    for (unsigned i = 0; i < count; ++i) {
+        self->level += (level - self->level) * 0.001301236f;
+        const float y = self->level * output[i];
+        output[i] = fminf(0.99999994f, fmaxf(-1.0f, y));
+    }
+}
+
+float SAB_capture_process(SAB_capture_tst *self, float x) {
+    return SAB_fx_process_pcm_sample(self, SAB_capture_process_block, x, SAB_FX_UNIT);
+}
+
+void SAB_capture_delete(SAB_capture_tst *self) { (void)self; }
+#endif

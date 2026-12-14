@@ -1,0 +1,1883 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SABv3 · Multieffect Console</title>
+<style>
+/* ===================================================================
+   SABv3 multieffect console — modern, clean, zero-dependency web port.
+   Design: dark, layered panels, one cyan accent, mono readouts,
+   subtle motion. Vanilla ES + modern CSS. No build step, no CDN.
+   =================================================================== */
+:root{
+  --bg:#0a0d12;
+  --bg-2:#0d121a;
+  --panel:rgba(255,255,255,.035);
+  --panel-hi:rgba(255,255,255,.06);
+  --line:rgba(255,255,255,.09);
+  --line-soft:rgba(255,255,255,.055);
+  --text:#e9eff7;
+  --muted:#95a1b4;
+  --faint:#5b6779;
+  --accent:#4fd6e6;
+  --accent-soft:rgba(79,214,230,.16);
+  --accent-2:#7aa2ff;
+  --green:#38d97a;
+  --yellow:#f4c542;
+  --red:#ff5d5d;
+  --shadow:0 12px 34px rgba(0,0,0,.4);
+  --radius:14px;
+  --radius-sm:10px;
+  --sans:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;
+  --mono:"Cascadia Code","JetBrains Mono",ui-monospace,"SF Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{
+  font-family:var(--sans);
+  color:var(--text);
+  background:
+    radial-gradient(1200px 620px at 12% -12%, rgba(79,214,230,.10), transparent 60%),
+    radial-gradient(1000px 560px at 100% -6%, rgba(122,162,255,.09), transparent 55%),
+    linear-gradient(180deg,var(--bg-2),var(--bg) 40%);
+  min-height:100%;
+  -webkit-font-smoothing:antialiased;
+  line-height:1.45;
+  padding:22px clamp(14px,3vw,34px) 40px;
+}
+.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+
+/* ---------- header ---------- */
+.topbar{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:13px;min-width:0}
+.logo{
+  width:42px;height:42px;border-radius:12px;flex:0 0 auto;
+  display:grid;place-items:center;
+  background:linear-gradient(150deg,var(--accent),var(--accent-2));
+  color:#05121a;font-weight:800;font-size:18px;letter-spacing:.5px;
+  box-shadow:0 6px 18px rgba(79,214,230,.28);
+}
+.brand h1{font-size:clamp(17px,2.2vw,21px);margin:0;font-weight:650;letter-spacing:.2px}
+.brand .sub{font-family:var(--mono);font-size:11px;letter-spacing:2.5px;color:var(--muted);text-transform:uppercase}
+.spacer{flex:1 1 auto}
+
+.status-pill{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:7px 13px;border-radius:999px;
+  background:var(--panel);border:1px solid var(--line);
+  font-family:var(--mono);font-size:12px;letter-spacing:.4px;color:var(--muted);
+}
+.status-pill .dot{width:9px;height:9px;border-radius:50%;background:var(--faint);box-shadow:0 0 0 3px rgba(255,255,255,.03)}
+.status-pill.demo{color:#bfeef6;border-color:rgba(79,214,230,.3)}
+.status-pill.demo .dot{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.status-pill.live{color:#c7f7db;border-color:rgba(56,217,122,.35)}
+.status-pill.live .dot{background:var(--green);box-shadow:0 0 10px var(--green)}
+.status-pill.err{color:#ffd7d7;border-color:rgba(255,93,93,.4)}
+.status-pill.err .dot{background:var(--red);box-shadow:0 0 10px var(--red)}
+
+.btn{
+  font-family:var(--sans);font-size:13px;font-weight:600;cursor:pointer;
+  color:var(--text);background:var(--panel);border:1px solid var(--line);
+  padding:9px 15px;border-radius:10px;transition:transform .12s ease, background .18s, border-color .18s;
+  display:inline-flex;align-items:center;gap:8px;white-space:nowrap;
+}
+.btn:hover{background:var(--panel-hi);border-color:rgba(255,255,255,.18)}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:linear-gradient(150deg,var(--accent),var(--accent-2));color:#05121a;border-color:transparent;font-weight:700}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.ghost{background:transparent}
+.btn.danger{color:#ffd7d7;border-color:rgba(255,93,93,.35)}
+.btn.danger:hover{background:rgba(255,93,93,.12)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+
+/* ---------- panels ---------- */
+.panel{
+  background:var(--panel);border:1px solid var(--line-soft);
+  border-radius:var(--radius);box-shadow:var(--shadow);
+  backdrop-filter:blur(6px);
+}
+.panel-head{
+  display:flex;align-items:baseline;gap:10px;
+  padding:14px 18px 12px;border-bottom:1px solid var(--line-soft);
+}
+.eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:2.4px;text-transform:uppercase;color:var(--muted)}
+.panel-head .right{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--faint)}
+
+/* ---------- metrics row ---------- */
+.metrics{
+  display:grid;grid-template-columns:minmax(190px,220px) repeat(4,minmax(150px,1fr));
+  gap:12px;
+}
+.metric{
+  background:var(--panel);border:1px solid var(--line-soft);border-radius:var(--radius);
+  padding:13px 15px;box-shadow:var(--shadow);
+}
+.metric-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:11px}
+.metric-label{font-family:var(--mono);font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:var(--muted)}
+.metric-val{font-family:var(--mono);font-size:12px;color:var(--text);white-space:nowrap}
+.bar{height:9px;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden}
+.bar-fill{height:100%;border-radius:999px;width:0%;background:var(--accent);transition:width .25s ease, background .3s}
+.bar-fill.green{background:var(--green)}
+.bar-fill.yellow{background:var(--yellow)}
+.bar-fill.red{background:var(--red)}
+.metric .hint{font-family:var(--mono);font-size:10px;color:var(--faint);margin-top:8px;letter-spacing:.3px}
+
+/* preset cluster */
+.preset-cell{display:flex;flex-direction:column;gap:12px}
+.preset-row{display:flex;align-items:center;gap:12px}
+.nav{
+  width:34px;height:34px;border-radius:9px;border:1px solid var(--line);
+  background:var(--panel);color:var(--muted);font-size:17px;cursor:pointer;
+  display:grid;place-items:center;transition:.15s;flex:0 0 auto;
+}
+.nav:hover{background:var(--panel-hi);color:var(--text);border-color:rgba(255,255,255,.2)}
+.nav:active{transform:translateY(1px)}
+.preset-display{
+  flex:1;text-align:center;font-family:var(--mono);font-weight:700;
+  font-size:34px;letter-spacing:2px;line-height:1;
+  padding:11px 0;border-radius:10px;background:rgba(0,0,0,.28);border:1px solid var(--line-soft);
+  color:var(--text);text-shadow:0 0 18px rgba(79,214,230,.25);
+}
+.modes{display:flex;gap:7px}
+.mode{
+  flex:1;text-align:center;padding:7px 0;border-radius:8px;cursor:pointer;
+  font-family:var(--mono);font-size:13px;font-weight:600;color:var(--muted);
+  background:var(--panel);border:1px solid var(--line-soft);transition:.15s;
+}
+.mode:hover{background:var(--panel-hi)}
+.mode.active{background:var(--accent-soft);border-color:var(--accent);color:#c9f3fa;box-shadow:0 0 0 1px var(--accent) inset}
+
+/* ---------- signal chain : 4 horizontal lanes ---------- */
+.chain-scroll{overflow-x:auto;padding:20px 18px 18px}
+.chain{display:flex;flex-direction:column;gap:0;min-width:min-content;position:relative}
+/* SVG overlay: active-bypass routes drawn OUT(n) -> first effect of loop (n+1) */
+#routeOverlay{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;z-index:6;overflow:visible}
+#routeOverlay .rt{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round;filter:drop-shadow(0 0 5px rgba(79,214,230,.5))}
+#routeOverlay .rt-ah{fill:var(--accent)}
+
+/* one lane = one horizontal signal path:  L#  [IN] -> FX -> FX -> FX -> [OUT] */
+.lane{display:flex;align-items:center;gap:0;min-height:80px}
+.loop-tag{
+  flex:0 0 auto;display:flex;flex-direction:column;justify-content:center;width:42px;margin-right:8px;
+  border-right:1px solid var(--line);font-family:var(--mono);font-weight:700;line-height:1.15;
+}
+.loop-tag b{color:var(--accent);font-size:19px;letter-spacing:.5px}
+.loop-tag span{color:var(--muted);font-size:8.5px;letter-spacing:1.2px;text-transform:uppercase;margin-top:3px}
+
+/* input / output connectors */
+.port{
+  flex:0 0 auto;position:relative;display:flex;align-items:center;justify-content:center;
+  width:48px;height:42px;margin:0 5px;border:1px solid var(--line);border-radius:9px;
+  background:rgba(0,0,0,.25);font-family:var(--mono);font-weight:700;font-size:10px;
+  letter-spacing:.6px;color:var(--muted);
+}
+.port::before{content:"";position:absolute;top:50%;width:7px;height:7px;border-radius:50%;
+  transform:translateY(-50%);background:currentColor;box-shadow:0 0 7px currentColor}
+.port.in{border-color:rgba(79,214,230,.4);color:#bfeef6}
+.port.in::before{left:6px}
+.port.out{border-color:rgba(79,214,230,.4);color:#bfeef6}
+.port.out::before{right:6px}
+/* disabled hardware jack : dimmed + dashed + slash, cannot be plugged into */
+.port.dis{opacity:.5;border-style:dashed;filter:grayscale(1) brightness(.72);color:var(--faint);cursor:not-allowed}
+.port.dis::before{box-shadow:none}
+.port.dis::after{content:"";position:absolute;top:50%;left:50%;width:120%;height:2px;border-radius:2px;
+  transform:translate(-50%,-50%) rotate(-33deg);background:var(--faint);opacity:.75}
+
+/* signal arrow between consecutive nodes */
+.arrow{
+  flex:1 1 auto;min-width:12px;position:relative;height:2px;margin:0 2px;
+  background:linear-gradient(90deg,rgba(255,255,255,.05),var(--accent-soft) 45%,var(--accent-soft));
+}
+.arrow::after{content:"";position:absolute;right:-1px;top:50%;transform:translateY(-50%);
+  border-left:8px solid var(--accent);border-top:5px solid transparent;border-bottom:5px solid transparent}
+
+.slot{
+  flex:0 0 auto;width:140px;margin:0 2px;box-sizing:border-box;border-radius:var(--radius-sm);padding:0;cursor:pointer;
+  background:linear-gradient(180deg,var(--panel-hi),var(--panel));
+  border:1px solid var(--line);overflow:hidden;
+  transition:transform .13s ease, border-color .18s, box-shadow .18s, opacity .18s;
+}
+.slot:hover{transform:translateY(-2px);border-color:rgba(255,255,255,.2)}
+.slot.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 0 22px rgba(79,214,230,.22)}
+.slot.empty{opacity:.8;background:linear-gradient(180deg,rgba(255,255,255,.012),rgba(255,255,255,.02))}
+.slot.off{opacity:.55}
+.slot.off:hover{opacity:.85}
+.slot-plate{
+  display:flex;align-items:center;gap:9px;padding:14px 12px;min-height:48px;
+  font-family:var(--mono);font-weight:700;font-size:13px;letter-spacing:.3px;
+  border-bottom:1px solid var(--line-soft);
+}
+.slot-plate .dot{width:11px;height:11px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 8px currentColor}
+.slot-plate .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.slot-plate .sz{font-size:10px;font-weight:500;color:var(--faint);white-space:nowrap}
+.slot-foot{display:flex;align-items:center;justify-content:space-between;padding:10px 12px}
+.slot-foot .lbl{font-family:var(--mono);font-size:10px;letter-spacing:1.5px;color:var(--faint);text-transform:uppercase}
+
+/* individual effect bypass pill (independent of inter-loop bypass) */
+.pill{
+  position:relative;width:46px;height:23px;border-radius:999px;flex:0 0 auto;
+  background:rgba(255,255,255,.1);border:1px solid var(--line);cursor:pointer;
+  transition:background .2s,border-color .2s;
+}
+.pill .knob{
+  position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;
+  background:var(--muted);transition:transform .2s ease,background .2s;
+}
+.pill.on{background:var(--accent-soft);border-color:var(--accent)}
+.pill.on .knob{transform:translateX(23px);background:var(--accent);box-shadow:0 0 8px rgba(79,214,230,.6)}
+
+/* inter-loop bypass bridge : a labelled drop on the right, between two lanes */
+.bridge{
+  position:relative;display:flex;align-items:center;justify-content:flex-end;gap:16px;
+  height:36px;min-width:120px;margin:1px 0;
+}
+.bridge-stem{
+  position:absolute;right:34px;top:-18px;height:58px;width:2px;border-radius:2px;
+  background:var(--faint);opacity:.5;transition:background .2s,box-shadow .2s,opacity .2s;
+}
+.bridge-stem::before{content:"";position:absolute;top:0;left:-5px;width:12px;height:2px;
+  background:var(--faint);opacity:.5;transition:background .2s}
+.bridge-stem::after{content:"";position:absolute;bottom:-6px;left:50%;transform:translateX(-50%);
+  border-top:7px solid var(--faint);border-left:5px solid transparent;border-right:5px solid transparent;
+  transition:border-top-color .2s}
+.bridge.on .bridge-stem{background:var(--accent);opacity:1;box-shadow:0 0 11px rgba(79,214,230,.45)}
+.bridge.on .bridge-stem::before{background:var(--accent)}
+.bridge.on .bridge-stem::after{border-top-color:var(--accent)}
+.bypass{
+  display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;padding:5px 11px;
+  border-radius:9px;background:rgba(255,255,255,.03);border:1px solid var(--line);
+  font-family:var(--mono);font-size:11px;letter-spacing:.4px;color:var(--muted);
+  transition:border-color .15s,color .15s;
+}
+.bypass:hover{border-color:var(--accent-soft)}
+.bridge.on .bypass{color:var(--accent);border-color:var(--accent-soft)}
+.bypass input{appearance:none;width:16px;height:16px;border-radius:5px;border:1px solid var(--line);
+  background:rgba(255,255,255,.06);display:grid;place-items:center;cursor:pointer;transition:.15s}
+.bypass input:checked{background:var(--accent);border-color:var(--accent);box-shadow:0 0 9px rgba(79,214,230,.5)}
+.bypass input:checked::after{content:"\2713";color:#04222a;font-size:11px;font-weight:800}
+
+/* ---------- bottom: params + catalog ---------- */
+.bottom{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(260px,1fr);gap:16px}
+.params-body{padding:10px 14px 14px;max-height:430px;overflow-y:auto;display:flex;flex-direction:column}
+.params-grid{display:grid;grid-template-rows:repeat(2,minmax(0,1fr));gap:10px 18px;align-content:start}
+.params-empty{margin:2px 0 4px;padding:22px 12px;border:1px dashed var(--line-soft);border-radius:10px;color:var(--faint);font-size:12px;line-height:1.55;text-align:center}
+.params-empty b{color:var(--muted);font-weight:700}
+.ctl{display:flex;flex-direction:column;align-items:center;gap:7px;padding:12px 8px 10px;border-radius:12px;background:rgba(255,255,255,.018);border:1px solid transparent;cursor:pointer;user-select:none;outline:none;transition:background .14s,border-color .14s,transform .14s}
+.ctl:hover{background:rgba(255,255,255,.035);border-color:var(--line-soft)}
+.ctl.active{background:var(--accent-soft);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 12px 30px -14px rgba(79,214,230,.4)}
+.ctl.idle{opacity:.42;cursor:default;pointer-events:none}
+.ctl:focus-visible{border-color:var(--accent);box-shadow:0 0 0 2px rgba(79,214,230,.35)}
+.kname{font-size:10.5px;font-weight:600;letter-spacing:.07em;color:var(--muted);max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase}
+.ckbody{display:flex;align-items:center;justify-content:center;width:100%;height:62px}
+.kval{font-family:var(--mono);font-size:12px;color:var(--text);font-weight:600;letter-spacing:.02em}
+/* potentiometer (rotary knob) */
+.pot{position:relative;width:62px;height:62px;border-radius:50%;background:radial-gradient(circle at 50% 32%,#232a36,#0d1118 74%);box-shadow:inset 0 2px 4px rgba(255,255,255,.08),inset 0 -7px 13px rgba(0,0,0,.62),0 7px 18px rgba(0,0,0,.5),0 0 0 5px rgba(255,255,255,.03);cursor:grab;touch-action:none;transition:transform .12s}
+.pot:active{cursor:grabbing;transform:scale(.97)}
+.pot.idle{opacity:.5;cursor:default;box-shadow:none}
+.params-grid.reading .pot{opacity:.32;cursor:progress}
+.params-grid.reading .btnctl{opacity:.42;cursor:progress}
+.params-grid.reading .kval{color:var(--muted)}
+.pot .face{position:absolute;inset:11px;border-radius:50%;background:radial-gradient(circle at 50% 40%,#1b212c,#0a0e14);box-shadow:inset 0 1px 2px rgba(255,255,255,.07),inset 0 -3px 7px rgba(0,0,0,.55)}
+.pot .ptr{position:absolute;left:50%;top:50%;width:100%;height:100%;transform:translate(-50%,-50%) rotate(calc(-135deg + 270deg * var(--val,0)/100))}
+.pot .ptr::before{content:"";position:absolute;left:50%;top:3px;width:3.5px;height:14px;border-radius:3px;transform:translateX(-50%);background:var(--accent);box-shadow:0 0 9px var(--accent)}
+.pot .ring{position:absolute;inset:-9px;border-radius:50%;background:conic-gradient(from 225deg,var(--accent) calc(var(--val,0)*2.7deg),rgba(255,255,255,.06) calc(var(--val,0)*2.7deg));-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 6px),#000 calc(100% - 6px));mask:radial-gradient(farthest-side,transparent calc(100% - 6px),#000 calc(100% - 6px));opacity:.85}
+/* on/off button */
+.btnctl{display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border-radius:999px;background:var(--line-soft);color:var(--muted);border:1px solid transparent;font-size:11px;font-weight:700;letter-spacing:.14em;cursor:pointer;transition:.16s;font-family:var(--sans)}
+.btnctl::before{content:"";width:8px;height:8px;border-radius:50%;background:#5a6070;transition:.16s}
+.btnctl:hover{background:rgba(255,255,255,.09);color:var(--text)}
+.btnctl.on{background:var(--accent-soft);color:var(--accent);border-color:var(--accent);box-shadow:0 0 14px -4px var(--accent)}
+.btnctl.on::before{background:var(--accent);box-shadow:0 0 7px var(--accent)}
+.btnctl:focus-visible{outline:none;box-shadow:0 0 0 2px rgba(79,214,230,.4)}
+
+/* catalog */
+.cat-body{padding:10px;display:flex;flex-direction:column;gap:6px;max-height:430px;overflow-y:auto}
+.cat-item{
+  display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:10px;
+  background:var(--panel);border:1px solid var(--line-soft);cursor:pointer;
+  font-size:13px;font-weight:550;transition:.13s;
+}
+.cat-item:hover{background:var(--panel-hi);border-color:rgba(255,255,255,.16);transform:translateX(2px)}
+.cat-item .dot{width:12px;height:12px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 8px currentColor}
+.cat-item .nm{flex:1}
+.cat-item .idx{font-family:var(--mono);font-size:10px;color:var(--faint)}
+
+/* action bar + status */
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.actions .grow{flex:1}
+/* ---- top toolbar (all actions, grouped) ---- */
+.toolbar{position:sticky;top:0;z-index:30;display:flex;align-items:flex-start;gap:0;flex-wrap:wrap;
+  margin:14px 0 16px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--radius);
+  background:rgba(12,16,22,.85);backdrop-filter:blur(10px);box-shadow:var(--shadow)}
+.tgroup{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:0 10px}
+.tgroup:last-of-type{padding-right:2px}
+@media (min-width:1250px){.tgroup{border-right:1px solid var(--line-soft)}}
+.tgroup .tcap{display:block;width:100%;font-family:var(--mono);font-size:9.5px;letter-spacing:2px;
+  text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.tgroup .bts{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.toolbar .btn{padding:6px 10px;font-size:11.5px;white-space:nowrap}
+.toolbar .status-slot{flex:1;display:flex;justify-content:flex-end;align-items:center;min-width:160px;padding-left:12px}
+.status-line{font-family:var(--mono);font-size:12px;color:var(--muted);letter-spacing:.2px;min-height:1.2em}
+.status-line.flash{color:var(--accent)}
+
+/* context menu */
+.ctx{
+  position:fixed;z-index:50;min-width:180px;padding:6px;border-radius:12px;
+  background:#141a24;border:1px solid var(--line);box-shadow:var(--shadow);
+  display:none;
+}
+.ctx.show{display:block}
+.ctx button{
+  width:100%;text-align:left;background:transparent;border:none;color:var(--text);
+  font-family:var(--sans);font-size:13px;padding:9px 11px;border-radius:8px;cursor:pointer;
+}
+.ctx button:hover{background:var(--panel-hi)}
+.ctx button.danger{color:#ffd0d0}
+
+/* scrollbars */
+*::-webkit-scrollbar{width:9px;height:9px}
+*::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:999px}
+*::-webkit-scrollbar-thumb:hover{background:rgba(255,255,255,.2)}
+*{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.14) transparent}
+
+@media (max-width:1080px){
+  .metrics{grid-template-columns:1fr 1fr 1fr}
+  .metrics .preset-cell{grid-column:1 / -1}
+  .bottom{grid-template-columns:1fr}
+}
+@media (max-width:560px){
+  .metrics{grid-template-columns:1fr 1fr}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important}
+}
+.fw-dialog{width:min(560px,calc(100vw - 28px));border:1px solid var(--line);border-radius:14px;padding:0;background:var(--panel);color:var(--text);box-shadow:0 24px 80px #0009}
+.fw-dialog::backdrop{background:#0009;backdrop-filter:blur(3px)}
+.fw-dialog form{padding:20px;display:grid;gap:14px}
+.fw-dialog h2{margin:0;font-size:18px}
+.fw-dialog .fw-row{display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:10px}
+.fw-dialog input[type=file]{max-width:100%;font-size:12px}
+.fw-dialog .fw-note,.fw-dialog #fwStatus{font-size:12px;color:var(--muted)}
+.fw-dialog .fw-actions{display:flex;justify-content:flex-end;gap:8px}
+.fw-dialog [disabled]{opacity:.55;cursor:wait}
+.mon-opts{display:flex;flex-wrap:wrap;align-items:center;gap:14px;font-size:12px;color:var(--muted)}
+.mon-opts select,.mon-opts input[type=range]{font:inherit;color:var(--text);background:var(--panel2,#1d2126);border:1px solid var(--line);border-radius:8px;padding:4px 6px}
+.mon-check{display:flex;align-items:center;gap:6px}
+.mon-meter{height:12px;border-radius:6px;background:#0006;border:1px solid var(--line);overflow:hidden}
+.mon-meter-fill{height:100%;width:0%;background:linear-gradient(90deg,#2e8b57 60%,#d4a017 85%,#c03030);transition:width .08s linear}
+.mon-status{font-size:12px;color:var(--muted);min-height:16px}
+.fw-dialog select{max-width:100%}
+.fw-progress{display:grid;gap:8px}
+.fw-progress[hidden]{display:none}
+.fw-progress-head{display:flex;justify-content:space-between;gap:12px;font:12px var(--mono);color:var(--text)}
+.fw-progress-track{height:12px;overflow:hidden;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid var(--line)}
+.fw-progress-fill{height:100%;width:0;border-radius:inherit;background:var(--accent);transition:width .2s ease,background .2s ease}
+.fw-progress-fill.failed{background:var(--red)}
+.fw-progress-fill.complete{background:var(--green)}
+.fw-progress-message{font-size:11px;color:var(--muted);min-height:1.4em}
+.patch-summary{margin-top:10px;color:var(--text);font-size:12px;line-height:1.5}
+.bank-list{display:grid;gap:10px;max-height:55vh;overflow:auto}
+.bank-entry{padding:10px;border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.5;white-space:pre-line}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- header -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">S3</div>
+      <div>
+        <h1>SABv3 Multieffect Console</h1>
+        <div class="sub">DSP Firmware Control · SABQ</div>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="status-pill" id="statusPill"><span class="dot"></span><span id="statusText">Disconnected</span></div>
+  </header>
+
+  <!-- unified top toolbar: all actions, grouped -->
+  <nav class="toolbar">
+    <div class="tgroup">
+      <span class="tcap">Connection</span>
+      <div class="bts">
+        <button class="btn primary" id="connectBtn">Connect board</button>
+        <button class="btn ghost" id="demoBtn" title="Reset to in-browser demo">Demo</button>
+        <button class="btn ghost" id="pollBtn">Poll now</button>
+      </div>
+    </div>
+    <div class="tgroup">
+      <span class="tcap">Preset</span>
+      <div class="bts">
+        <button class="btn primary" id="saveBtn">Save to DSP flash</button>
+        <button class="btn" id="saveFileBtn">Save to file…</button>
+        <button class="btn" id="loadFileBtn">Recall from file…</button>
+        <input id="presetFileInput" type="file" accept=".json,.sabpreset.json,application/json" hidden>
+      </div>
+    </div>
+    <div class="tgroup">
+      <span class="tcap">Backup & restore</span>
+      <div class="bts">
+        <button class="btn" id="backupLiveBtn" title="Save the current live preset to DSP flash, then export all presets">Save live + back up all…</button>
+        <button class="btn" id="backupAllBtn" title="Read-only export of the previously saved DSP flash; unsaved live edits are excluded">Back up flash only…</button>
+        <button class="btn" id="showBankBtn" title="Inspect saved effects and their per-mode ON/OFF states without changing the DSP">View saved presets…</button>
+        <button class="btn danger" id="restoreAllBtn" title="Replace the DSP's complete preset flash store from a backup file (erases the preset sector)">Restore store…</button>
+        <input id="restoreFileInput" type="file" accept=".bin,application/octet-stream" hidden>
+      </div>
+    </div>
+    <div class="tgroup">
+      <span class="tcap">Tools</span>
+      <div class="bts">
+        <button class="btn" id="monBtn" title="Real-time guitar monitor: play the DSP's USB audio out of your speakers/headphones with minimum latency">Monitor guitar</button>
+        <button class="btn" id="profilerBtn" onclick="window.open('/profiler','sab-profiler')">Pedal profiler</button>
+        <button class="btn danger" id="fwBtn">Update firmware…</button>
+      </div>
+    </div>
+    <div class="status-slot"><div class="status-line" id="statusLine">Ready.</div></div>
+  </nav>
+
+  <!-- metrics -->
+  <section class="metrics">
+    <div class="metric preset-cell">
+      <div class="preset-row">
+        <button class="nav" id="prevPreset" title="Previous preset">‹</button>
+        <div class="preset-display" id="presetDisplay">A1</div>
+        <button class="nav" id="nextPreset" title="Next preset">›</button>
+      </div>
+      <div class="modes" id="modes">
+        <div class="mode" data-mode="0">A</div>
+        <div class="mode" data-mode="1">B</div>
+        <div class="mode" data-mode="2">C</div>
+        <div class="mode" data-mode="3">D</div>
+      </div>
+      <div class="hint" id="fwLine">FW — · release —</div>
+      <div class="patch-summary" id="patchSummary" role="status"></div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-top"><span class="metric-label">DSP RAM</span><span class="metric-val" id="mramVal">—</span></div>
+      <div class="bar"><div class="bar-fill" id="mramBar"></div></div>
+    </div>
+    <div class="metric">
+      <div class="metric-top"><span class="metric-label">SRAM</span><span class="metric-val" id="msramVal">—</span></div>
+      <div class="bar"><div class="bar-fill" id="msramBar"></div></div>
+    </div>
+    <div class="metric">
+      <div class="metric-top"><span class="metric-label">SDRAM</span><span class="metric-val" id="msdramVal">—</span></div>
+      <div class="bar"><div class="bar-fill" id="msdramBar"></div></div>
+    </div>
+    <div class="metric">
+      <div class="metric-top"><span class="metric-label">CPU Load</span><span class="metric-val" id="cpuVal">—</span></div>
+      <div class="bar"><div class="bar-fill" id="cpuBar"></div></div>
+      <div class="hint" id="cpuHint">bar = headroom · colour = load</div>
+    </div>
+  </section>
+
+  <!-- signal chain -->
+  <section class="panel">
+    <div class="panel-head">
+      <span class="eyebrow">Signal Chain</span>
+      <span class="right">L1 input → 4 loops × 3 slots · bypass between loops</span>
+    </div>
+    <div class="chain-scroll"><div class="chain" id="chain"></div></div>
+  </section>
+
+  <!-- params + catalog -->
+  <section class="bottom">
+    <div class="panel">
+      <div class="panel-head">
+        <span class="eyebrow">Parameters</span>
+        <span class="right" id="paramTitle">empty slot</span>
+      </div>
+      <div class="params-body" id="paramsBody"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head">
+        <span class="eyebrow">Effect Catalog</span>
+        <span class="right" id="catCount">double-click to load</span>
+      </div>
+      <div class="cat-body" id="catBody"></div>
+    </div>
+  </section>
+
+  <!-- actions moved to the top toolbar -->
+
+</div>
+
+<dialog class="fw-dialog" id="bankDialog">
+  <h2>Saved DSP presets</h2>
+  <p class="fw-note">Read from DSP flash. Selecting a preset and mode with the controls above activates its saved states; this list does not change the board. ON/OFF and loop routing are preserved on restore.</p>
+  <div class="bank-list" id="bankList"></div>
+  <div class="fw-actions"><button class="btn" id="bankCloseBtn" type="button">Close</button></div>
+</dialog>
+
+<dialog class="fw-dialog" id="fwDialog">
+  <form id="fwForm">
+    <h2>Firmware update</h2>
+    <div class="fw-row"><label for="dspFirmware"><b>DSP firmware</b></label><input id="dspFirmware" name="dsp" type="file" accept=".bin,application/octet-stream"><span class="fw-note">Raw application .bin. The updater verifies DSP bootloader identity and preserves preset flash.</span></div>
+    <div class="fw-row"><label for="displayFirmware"><b>Display firmware</b></label><input id="displayFirmware" name="display" type="file" accept=".bin,application/octet-stream"><span class="fw-note">Raw display application .bin. The display bootloader must first be updated to the CRC-verifying build.</span></div>
+    <div id="fwStatus" role="status">Choose one or both files. The update runs after you press Update.</div>
+    <div class="fw-progress" id="fwProgressWrap" hidden aria-live="polite">
+      <div class="fw-progress-head"><span id="fwProgressStage">Waiting</span><b id="fwProgressPct">0%</b></div>
+      <div class="fw-progress-track"><div class="fw-progress-fill" id="fwProgressFill" role="progressbar" aria-label="Firmware update progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div></div>
+      <div class="fw-progress-message" id="fwProgressMessage"></div>
+    </div>
+    <div class="fw-actions"><button type="button" class="btn ghost" id="fwCancel">Cancel</button><button type="submit" class="btn danger" id="fwSubmit">Update</button></div>
+  </form>
+</dialog>
+
+<dialog class="fw-dialog" id="monDialog">
+  <h2>Guitar monitor (PC audio)</h2>
+  <p class="fw-note">Real-time passthrough from the DSP's USB audio to your speakers/headphones — run by the bridge, not the browser. The <b>lowest-latency</b> mode grabs the output device exclusively (other PC apps go silent while it runs).</p>
+  <div class="fw-row">
+    <label for="monIn"><b>Input (DSP USB)</b></label>
+    <select id="monIn"></select>
+    <label for="monOut"><b>Output</b></label>
+    <select id="monOut"></select>
+    <div class="mon-opts">
+      <label>Block <select id="monBlock"><option>64</option><option selected>128</option><option>256</option></select></label>
+      <label class="mon-check"><input id="monExcl" type="checkbox" checked> WASAPI exclusive</label>
+      <button class="btn ghost" id="monScanBtn" type="button">Rescan devices</button>
+    </div>
+  </div>
+  <div class="fw-row">
+    <div class="mon-meter"><div class="mon-meter-fill" id="monMeter"></div></div>
+    <div class="mon-opts">
+      <label>Level <input id="monGain" type="range" min="0" max="125" value="100"><span id="monGainVal">100%</span></label>
+      <label class="mon-check"><input id="monMute" type="checkbox"> Mute</label>
+    </div>
+    <div class="mon-status" id="monStatus" role="status">Not running.</div>
+  </div>
+  <div class="fw-actions"><button type="button" class="btn ghost" id="monCloseBtn">Close</button><button type="button" class="btn primary" id="monToggleBtn">Start</button></div>
+</dialog>
+
+<!-- context menu -->
+<div class="ctx" id="ctx">
+  <button id="ctxCopy">Copy to next empty slot</button>
+  <button id="ctxClear" class="danger">Clear slot</button>
+</div>
+
+<script>
+"use strict";
+/* =========================================================================
+   1. Firmware data — mirrored from sab_cdc/protocol.py + mock_device.py
+   ========================================================================= */
+const NUM_LOOPS=4, SLOTS_PER_LOOP=3, MAX_PARAMS=12;
+const P={UNUSED:0,POT:1,BTN:2};
+
+/* Pot params live on the board as raw 0..255 bytes; the GUI works in 0..100 %.
+   Conversion happens ONLY at the two real-device boundaries (SerialBackend for
+   Web Serial, WsBackend for the Python bridge) — the Demo stays in UI % and the
+   UI layer never scales. Writes scale /100*255, reads
+   scale /255*100. Scaling anywhere else (e.g. web/server.py) would double-scale. */
+const potToDev  =v=>Math.max(0,Math.min(255,Math.round(v*255/100)));   // UI % -> board byte
+const potFromDev=v=>Math.max(0,Math.min(100,Math.round(v*100/255)));   // board byte -> UI %
+const CATALOG=[
+  {name:"Flanger",color:[0,255,0]},{name:"MarkIIc",color:[0,255,0]},
+  {name:"ImRe",color:[150,75,0]},{name:"hpf",color:[75,0,130]},
+  {name:"bandpass",color:[75,0,130]},{name:"SIG_GEN",color:[10,50,50]},
+  {name:"Ptchdtcr",color:[100,100,100]},{name:"Reverb",color:[0,0,255]},
+  {name:"Envelope",color:[231,111,117]},{name:"Octave",color:[255,0,0]},
+  {name:"CUSTOM_FX",color:[255,0,0]},{name:"Delay",color:[0,0,255]},
+  {name:"Boost",color:[0,200,100]},{name:"Chorus",color:[0,100,50]},
+  {name:"Overdrive",color:[0,255,0]},{name:"Fuzz",color:[255,0,0]},
+  {name:"Tremolo",color:[0,255,0]},{name:"Pitcshft",color:[255,0,0]},
+];
+const PARAM_NAMES={
+  Overdrive:["GAIN","TGHT","BASS","MID","TRE","PRS","VOL"],
+  MarkIIc:["BASS","MIDL","TREB","PRE","LDRV","MAST"],
+  ImRe:["WET","TIME","MIX"],Delay:["FBK","TIME","MIX","REV"],
+  Reverb:["WET","TIME","MIX"],Octave:["SUB","VOL","UP"],
+  Flanger:["RATE","MAXD","MIND","MIX","FB"],Chorus:["RATE","MIX","DPH","OFS","PHS"],
+  Boost:["GAIN"],Fuzz:["VOL","GAIN"],Tremolo:["SPD","DPH","TRI","VOL"],
+  Pitcshft:["VOL","MIX","SFT"],hpf:["FREQ","Q","GAIN"],bandpass:["FREQ","Q","GAIN"],
+  Envelope:["VOL","Q","THS","ATK","RLS","GA","GR"],SIG_GEN:["FREQ","AMP"],
+  Ptchdtcr:["GAIN","MIX"],CUSTOM_FX:["GAIN"],
+};
+const FX_SIZE={Reverb:40960,Delay:32768,Chorus:16384,Flanger:16384,Octave:40960,
+  Pitcshft:24576,Ptchdtcr:24576,Overdrive:4096,Fuzz:4096,Boost:4096,MarkIIc:8192,
+  ImRe:4096,Envelope:2048,hpf:2048,bandpass:2048,SIG_GEN:2048,CUSTOM_FX:8192,Tremolo:2048};
+const BUDGET=11458; // cycles/sample @ 48 kHz, 550 MHz
+
+/* =========================================================================
+   2. SABQ wire codec — byte-identical to protocol.py
+   ========================================================================= */
+const CMD={HELLO:0x01,GET_INFO:0x10,GET_PRESET:0x11,GET_LOOP:0x12,GET_PARAM:0x13,
+  GET_BYPASS:0x14,GET_EFFECTS:0x15,GET_CURRENT_FX:0x16,GET_MEMSTATS:0x18,GET_CPULOAD:0x19,
+  GET_PRESET_SAVEFILE:0x1A,
+  SET_PARAM:0x20,SET_LOOP:0x21,SET_BYPASS:0x22,SAVE_PRESET:0x23,FW_UPDATE_REQ:0x24,
+  SET_CURRENT_FX:0x25,PRESET_UP:0x26,PRESET_DOWN:0x27,SET_MODE:0x28,
+  PRESET_RESTORE_BEGIN:0x29,PRESET_RESTORE_CHUNK:0x2A,PRESET_RESTORE_COMMIT:0x2B,PRESET_RESTORE_ABORT:0x2C};
+const RSP_FLAG=0x80;
+
+const CRC_T=(()=>{let t=new Int32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xEDB88320^(c>>>1)):(c>>>1);t[n]=c;}return t;})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=CRC_T[(c^b[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function buildFrame(cmd,seq,payload){
+  const len=payload.length,h=new Uint8Array(10+len);
+  h[0]=0x53;h[1]=0x41;h[2]=0x42;h[3]=0x51; // "SABQ"
+  h[4]=cmd&0xFF;h[5]=1;
+  h[6]=seq&0xFF;h[7]=(seq>>>8)&0xFF;
+  h[8]=len&0xFF;h[9]=(len>>>8)&0xFF;
+  h.set(payload,10);
+  const c=crc32(h),out=new Uint8Array(14+len);
+  out.set(h,0);
+  out[10+len]=c&0xFF;out[11+len]=(c>>>8)&0xFF;out[12+len]=(c>>>16)&0xFF;out[13+len]=(c>>>24)&0xFF;
+  return out;
+}
+function findMagic(buf,start){
+  for(let i=start;i<buf.length-3;i++){
+    if(buf[i]===0x53&&buf[i+1]===0x41&&buf[i+2]===0x42&&buf[i+3]===0x51)return i;
+  }
+  return -1;
+}
+// returns the unconsumed tail; invokes onFrame(fullFrame) per valid frame
+function parseStream(buf,onFrame){
+  let out=new Uint8Array(0), i=0;
+  while(i<=buf.length){
+    const m=findMagic(buf,i);
+    if(m<0){out=buf.slice(i);break;}
+    if(m>i)i=m; // skip garbage before magic
+    if(buf.length-i<10){out=buf.slice(i);break;}
+    const len=(buf[i+8]<<8)|buf[i+9], total=10+len+4;
+    if(buf.length-i<total){out=buf.slice(i);break;}
+    const frame=buf.slice(i,i+total);
+    const crc=(frame[10+len]|(frame[11+len]<<8)|(frame[12+len]<<16)|(frame[13+len]<<24))>>>0;
+    if(crc===crc32(frame.subarray(0,10+len))){onFrame(frame);i+=total;}
+    else i+=1; // bad magic/crc → resync
+  }
+  return out;
+}
+function asciiNul(b){const z=b.indexOf(0);return new TextDecoder().decode(z>=0?b.subarray(0,z):b);}
+function parseEffects(d){
+  const n=d[0],arr=[];
+  for(let i=0;i<n;i++){const o=1+i*13;arr.push({name:asciiNul(d.slice(o+1,o+11)),color:[d[o+11],d[o+12],d[o+13]]});}
+  return arr;
+}
+function parseMem(d){
+  const g=new DataView(d.buffer,d.byteOffset,d.byteLength);
+  return {pool_used:g.getUint32(0,true),pool_total:g.getUint32(4,true),
+    heap_used:g.getUint32(8,true),heap_free:g.getUint32(12,true),heap_total:g.getUint32(16,true)};
+}
+function parseCpu(d){
+  const g=new DataView(d.buffer,d.byteOffset,d.byteLength);
+  return {avg:g.getUint32(0,true),peak:g.getUint32(4,true),last:g.getUint32(8,true),budget:g.getUint32(12,true)};
+}
+function parseLoop(d){
+  const slots=[];
+  for(let i=0;i<3;i++){const b=i*14;slots.push({state:d[b],name:asciiNul(d.slice(b+1,b+11)),color:[d[b+11],d[b+12],d[b+13]]});}
+  return slots;
+}
+function parseParams(d){
+  const rows=[];
+  for(let i=0;i<d.length/7;i++){const b=i*7;rows.push([d[b],d[b+1],asciiNul(d.slice(b+2,b+7))]);}
+  return rows;
+}
+function packLoop(slots){
+  const o=new Uint8Array(42);
+  slots.forEach((s,i)=>{const b=i*14;o[b]=s.state;const nm=s.name.slice(0,10);
+    new TextEncoder().encodeInto(nm,o.subarray(b+1,b+11));o[b+11]=s.color[0];o[b+12]=s.color[1];o[b+13]=s.color[2];});
+  return o;
+}
+
+/* =========================================================================
+   3. Backends — Demo (in-browser) and Serial (Web Serial → real board)
+   ========================================================================= */
+class Demo{
+  constructor(){
+    this.catalog=CATALOG.map(c=>({...c}));
+    this.preset={major:65,minor:1,mode:0};
+    this.bypass=[1,1,1];this.currentFx=0;
+    this.loops=Array.from({length:4},()=>Array.from({length:3},()=>({state:1,name:"",color:[0,0,0]})));
+    this.params=Array.from({length:12},()=>Array.from({length:12},()=>[0,0,""]));
+    this.cpu={avg:10072,peak:7944,last:1415,budget:BUDGET};
+    this._ema=1415;
+    this.mem={pool_used:0,pool_total:48000,heap_used:93248,heap_free:8184,heap_total:101432};
+    this.info={build:"03/10",release:"26/10"};
+    this._seed(0,"Overdrive",true);this._seed(3,"Chorus",true);
+    this.modeStates=Array.from({length:4},()=>this.loops.map(L=>L.map(s=>s.state)));
+    this.modeBypass=Array.from({length:4},()=>[...this.bypass]);
+  }
+  _seed(fx,name,on){const l=Math.floor(fx/3),s=fx%3,c=CATALOG.find(x=>x.name===name)?.color||[0,0,0];
+    this.loops[l][s]={state:on?0:1,name,color:c};this._seedParams(fx,name);}
+  _seedParams(fx,name){const names=PARAM_NAMES[name]||[];this.params[fx]=Array.from({length:12},()=>[0,0,""]);
+    names.slice(0,12).forEach((nm,i)=>{const type=(nm==="PHS"||nm==="TRI")?P.BTN:P.POT;this.params[fx][i]=[type,type===P.BTN?1:50,nm];});}
+  _onCount(){let n=0;this.loops.forEach(L=>L.forEach(s=>{if(s.name&&s.state===0)n++;}));return n;}
+  tick(){ // evolve CPU + memory like a live DSP
+    const on=this._onCount();
+    const target=Math.max(300,Math.min(BUDGET-180, 650+980*on+(Math.random()*520-260)));
+    this.cpu.last=Math.round(target);
+    this._ema+= (this.cpu.last-this._ema)*0.22;
+    this.cpu.peak=Math.max(Math.round(this.cpu.peak*0.955),this.cpu.last);
+    this.cpu.avg=Math.max(0,Math.round(BUDGET-this._ema));
+    const sizes=new Array(12).fill(0);
+    this.loops.forEach((L,li)=>L.forEach((s,si)=>{if(s.name)sizes[li*3+si]=FX_SIZE[s.name]||0;}));
+    let used=0;sizes.forEach(b=>{if(b)used+=b/4;});
+    this.mem.pool_used=Math.round(used);
+    this.mem.heap_used=93248+Math.round((Math.random()*40-20));
+  }
+  getPreset(){return {...this.preset};}
+  getLoop(l){return this.loops[l-1].map(s=>({...s}));}
+  getBypass(){return [...this.bypass];}
+  getParams(fx,n){return this.params[fx].slice(0,n);}
+  getCurrentFx(){return this.currentFx;}
+  getMem(){return {...this.mem};}
+  getCpu(){return {...this.cpu};}
+  getInfo(){return {...this.info};}
+  setLoop(l,slots){const prev=this.loops[l-1];this.loops[l-1]=slots;
+    this.modeStates[this.preset.mode][l-1]=slots.map(s=>s.name?s.state:0);
+    slots.forEach((s,i)=>{const fx=(l-1)*3+i;if(s.name&&!s.name.startsWith("NONE")&&prev[i].name!==s.name)this._seedParams(fx,s.name);});}
+  setParam(fx,idx,val){const r=this.params[fx][idx-1];if(r[0]!==P.UNUSED)r[1]=val;}
+  setBypass(a){this.bypass=a.map(v=>v&1);this.modeBypass[this.preset.mode]=[...this.bypass];}
+  setCurrentFx(i){this.currentFx=i;}
+  presetUp(){let{major,minor}=this.preset;minor++;if(minor>9){minor=1;major=major>=68?65:major+1;}this.preset={major,minor,mode:this.preset.mode};}
+  presetDown(){let{major,minor}=this.preset;minor--;if(minor<1){minor=9;major=major<=65?68:major-1;}this.preset={major,minor,mode:this.preset.mode};}
+  setMode(m){const old=this.preset.mode&3;this.modeStates[old]=this.loops.map(L=>L.map(s=>s.state));this.modeBypass[old]=[...this.bypass];
+    this.preset.mode=m&3;this.loops=this.loops.map((L,li)=>L.map((s,si)=>({...s,state:this.modeStates[this.preset.mode][li][si]})));
+    this.bypass=[...this.modeBypass[this.preset.mode]];}
+  async getPresetSnapshot(){return demoPresetSnapshot(this);}
+  async applyPresetSnapshot(snapshot){return applyPresetToDemo(this,snapshot);}
+  savePreset(){this._saves=(this._saves||0)+1;return {status:0,data:new Uint8Array(0)};}
+  fwUpdate(){this._fw=true;return {status:0,data:new Uint8Array(0)};}
+}
+
+const PRESET_FORMAT="sabv3-preset",PRESET_VERSION=1,MODE_LETTERS="ABCD";
+const waitMs=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+function validatePresetSnapshot(data,effectNames=new Set(state.catalog.map(c=>c.name))){
+  if(!data||typeof data!=="object"||data.format!==PRESET_FORMAT||data.version!==PRESET_VERSION)throw new Error("Unsupported preset file format/version");
+  if(!Array.isArray(data.slots)||data.slots.length!==12)throw new Error("Preset must contain 12 effect slots");
+  if(!data.modes||Object.keys(data.modes).sort().join("")!=="ABCD"||!MODE_LETTERS.includes(data.active_mode))throw new Error("Preset must contain modes A, B, C and D");
+  const slots=data.slots.map((s,i)=>{
+    if(!s||typeof s.name!=="string"||s.name.length>10||!Array.isArray(s.params)||s.params.length>12)throw new Error("Invalid slot "+(i+1));
+    const name=s.name==="NONE"?"":s.name;if(name&&!effectNames.has(name))throw new Error("Unsupported effect: "+name);
+    const seen=new Set(),params=s.params.map(p=>{
+      if(!p||typeof p.name!=="string"||!p.name||p.name.length>5||seen.has(p.name))throw new Error("Invalid parameter in slot "+(i+1));seen.add(p.name);
+      if(![P.POT,P.BTN].includes(p.type)||!Number.isInteger(p.value)||p.value<0||p.value>255||(p.type===P.BTN&&p.value>1))throw new Error("Invalid value for "+p.name);
+      return {name:p.name,type:p.type,value:p.value};
+    });
+    if(!name&&params.length)throw new Error("Empty slot "+(i+1)+" has parameters");
+    return {name,params};
+  });
+  const modes={};
+  for(const letter of MODE_LETTERS){const m=data.modes[letter];
+    if(!m||!Array.isArray(m.states)||m.states.length!==12||!Array.isArray(m.bypass)||m.bypass.length!==3)throw new Error("Invalid mode "+letter);
+    for(const v of [...m.states,...m.bypass])if(!Number.isInteger(v)||v<0||v>1)throw new Error("Invalid state in mode "+letter);
+    modes[letter]={states:[...m.states],bypass:[...m.bypass]};
+  }
+  return {format:PRESET_FORMAT,version:PRESET_VERSION,source_preset:String(data.source_preset||""),active_mode:data.active_mode,slots,modes};
+}
+function demoPresetSnapshot(d){
+  const slots=[];
+  for(let fx=0;fx<12;fx++){
+    const slot=d.loops[Math.floor(fx/3)][fx%3],name=slot.name||"";
+    const params=name?d.params[fx].filter(p=>p[0]!==P.UNUSED&&p[2]).map(p=>({name:p[2],type:p[0],value:p[0]===P.POT?potToDev(p[1]):p[1]})):[];
+    slots.push({name,params});
+  }
+  const modes={};for(let m=0;m<4;m++)modes[MODE_LETTERS[m]]={states:d.modeStates[m].flat().map((v,i)=>slots[i].name?(v?1:0):0),bypass:[...d.modeBypass[m]]};
+  return validatePresetSnapshot({format:PRESET_FORMAT,version:PRESET_VERSION,source_preset:String.fromCharCode(d.preset.major)+d.preset.minor,active_mode:MODE_LETTERS[d.preset.mode&3],slots,modes});
+}
+async function applyPresetToDemo(d,data){
+  const snap=validatePresetSnapshot(data,new Set(d.catalog.map(c=>c.name))),colors=new Map(d.catalog.map(c=>[c.name,c.color]));
+  for(let m=0;m<4;m++){
+    d.setMode(m);const mode=snap.modes[MODE_LETTERS[m]];
+    for(let l=0;l<4;l++)d.setLoop(l+1,Array.from({length:3},(_,s)=>{const i=l*3+s,x=snap.slots[i];return {state:x.name?mode.states[i]:0,name:x.name,color:[...(colors.get(x.name)||[0,0,0])]};}));
+    d.setBypass(mode.bypass);
+  }
+  for(let fx=0;fx<12;fx++)for(const p of snap.slots[fx].params){
+    const ix=d.params[fx].findIndex(r=>r[0]===p.type&&r[2]===p.name);if(ix<0)throw new Error("Parameter "+p.name+" is not available on "+snap.slots[fx].name);
+    d.setParam(fx,ix+1,p.type===P.POT?potFromDev(p.value):p.value);
+  }
+  d.setMode(MODE_LETTERS.indexOf(snap.active_mode));return snap;
+}
+async function captureSerialPreset(b){
+  const preset=await b.getPreset(),active=preset.mode&3,modes={};let slots=null;
+  try{for(let m=0;m<4;m++){
+    await b.setMode(m);await waitMs(50);
+    const loops=[];for(let l=1;l<=4;l++)loops.push(await b.getLoop(l));const flat=loops.flat();
+    if(!slots){slots=[];for(let fx=0;fx<12;fx++){
+      const name=flat[fx].name||"";let params=[];
+      if(name)params=(await b.getParams(fx,12)).filter(p=>p[0]!==P.UNUSED&&p[2]).map(p=>({name:p[2],type:p[0],value:p[0]===P.POT?potToDev(p[1]):p[1]}));
+      slots.push({name,params});
+    }}
+    modes[MODE_LETTERS[m]]={states:flat.map((s,i)=>slots[i].name?(s.state?1:0):0),bypass:(await b.getBypass()).map(v=>v?1:0)};
+  }}finally{await b.setMode(active);}
+  return validatePresetSnapshot({format:PRESET_FORMAT,version:PRESET_VERSION,source_preset:String.fromCharCode(preset.major)+preset.minor,active_mode:MODE_LETTERS[active],slots,modes});
+}
+async function applyPresetToSerial(b,data){
+  const names=new Set(b.catalog.map(c=>c.name)),snap=validatePresetSnapshot(data,names),colors=new Map(b.catalog.map(c=>[c.name,c.color]));
+  for(let m=0;m<4;m++){
+    await b.setMode(m);const letter=MODE_LETTERS[m],mode=snap.modes[letter];await waitMs(50);
+    const writeLoops=async()=>{for(let l=0;l<4;l++)await b.setLoop(l+1,Array.from({length:3},(_,s)=>{const i=l*3+s,x=snap.slots[i];return {state:x.name?mode.states[i]:0,name:x.name||"NONE",color:[...(colors.get(x.name)||[0,0,0])]};}));};
+    await writeLoops();if(m===0){await waitMs(400);await writeLoops();}await b.setBypass(mode.bypass);await waitMs(400);
+  }
+  for(let fx=0;fx<12;fx++)if(snap.slots[fx].name){const current=await b.getParams(fx,12);
+    for(const p of snap.slots[fx].params){const ix=current.findIndex(r=>r[0]===p.type&&r[2]===p.name);if(ix<0)throw new Error("Parameter "+p.name+" is not available on "+snap.slots[fx].name);
+      await b.setParam(fx,ix+1,p.type===P.POT?potFromDev(p.value):p.value,p.type);}}
+  await b.setMode(MODE_LETTERS.indexOf(snap.active_mode));return snap;
+}
+
+class SerialBackend{
+  constructor(){this.supported=("serial" in navigator);this.port=null;this.writer=null;this.reader=null;
+    this.seq=1;this.pending=new Map();this.buf=new Uint8Array(0);this.catalog=[];this._closed=false;}
+  static supported(){return "serial" in navigator;}
+  async connect(){
+    if(!this.supported)throw new Error("Web Serial not supported in this browser (use Chrome/Edge)");
+    const port=await navigator.serial.requestPort();
+    if(port.readable){ try{await port.close();}catch(e){} } // reset a port a failed attempt left open
+    let opened=false;
+    try{
+      await port.open({baudRate:115200});
+      opened=true;
+      this.port=port;
+      port.addEventListener("disconnect",()=>{if(!this._closed)this._onDisconnect();});
+      this.writer=port.writable.getWriter();
+      this.reader=port.readable.getReader();
+      const loop=this._readLoop(); // runs until closed
+      const hello=await this.request(CMD.HELLO,new Uint8Array(0));
+      const id=hello.data[0]|(hello.data[1]<<8)|(hello.data[2]<<16)|(hello.data[3]<<24);
+      if(id!==0x51424153)throw new Error("Unexpected protocol id "+id.toString(16));
+      const fx=await this.request(CMD.GET_EFFECTS,new Uint8Array(0));
+      this.catalog=parseEffects(fx.data);
+      this._loop=loop;
+      return this.catalog;
+    }catch(err){
+      if(opened)await this.disconnect(); // release streams + close so the port state resets
+      throw err;
+    }
+  }
+  _onDisconnect(){this._closed=true;this._readerAbort&&this._readerAbort();window.dispatchEvent(new Event("serial-disconnect"));}
+  async _readLoop(){
+    while(true){
+      let res;try{res=await this.reader.read();}catch(e){return;}
+      if(res.done)return;
+      const chunk=res.value;
+      const nb=new Uint8Array(this.buf.length+chunk.length);
+      nb.set(this.buf);nb.set(chunk,this.buf.length);this.buf=nb;
+      this.buf=parseStream(this.buf,f=>this._onFrame(f));
+    }
+  }
+  _onFrame(frame){
+    const cmd=frame[5]&0x7F,seq=(frame[6]|(frame[7]<<8)),len=(frame[8]<<8)|frame[9];
+    const p=this.pending.get(seq);if(!p)return;this.pending.delete(seq);
+    p.resolve({status:frame[10],data:frame.slice(11,10+len)});
+  }
+  request(cmd,payload){
+    return new Promise((res,rej)=>{
+      if(!this.writer)return rej(new Error("not connected"));
+      const seq=this.seq++&0xFFFF;
+      const to=setTimeout(()=>{if(this.pending.has(seq)){this.pending.delete(seq);rej(new Error("timeout "+cmd.toString(16)));}},2500);
+      this.pending.set(seq,{resolve:v=>{clearTimeout(to);res(v);},reject:e=>{clearTimeout(to);rej(e);}});
+      this.writer.write(buildFrame(cmd,seq,payload)).catch(e=>{this.pending.delete(seq);clearTimeout(to);rej(e);});
+    });
+  }
+  async _chk(r,what){if(r.status!==0)throw new Error(what+": status "+r.status);return r;}
+  // GET_PRESET returns [major,minor,mode] (board's currently loaded preset)
+  async rawPreset(){const d=(await this._chk(await this.request(CMD.GET_PRESET,new Uint8Array(0)),"preset")).data;return {major:d[0],minor:d[1],mode:d[2]};}
+  async getPreset(){return this.rawPreset();}
+  async getLoop(l){return parseLoop((await this._chk(await this.request(CMD.GET_LOOP,new Uint8Array([l])),"loop")).data);}
+  async getBypass(){const d=(await this._chk(await this.request(CMD.GET_BYPASS,new Uint8Array(0)),"bypass")).data;return [d[0],d[1],d[2]];}
+  async getParams(fx,n){return parseParams((await this._chk(await this.request(CMD.GET_PARAM,new Uint8Array([fx,n])),"param")).data).map(r=>r[0]===P.POT?[P.POT,potFromDev(r[1]),r[2]]:r);}
+  async getPresetSnapshot(){return captureSerialPreset(this);}
+  async applyPresetSnapshot(snapshot){return applyPresetToSerial(this,snapshot);}
+  async getPresetSavefile(){
+    let out=null,total=null;
+    while(total===null||out.length<total){
+      const offset=out?out.length:0,request=new Uint8Array(4);
+      new DataView(request.buffer).setUint32(0,offset,true);
+      const d=(await this._chk(await this.request(CMD.GET_PRESET_SAVEFILE,request),"preset savefile")).data;
+      if(d.length<4)throw new Error("preset savefile response is truncated");
+      const view=new DataView(d.buffer,d.byteOffset,d.byteLength),reported=view.getUint32(0,true),chunk=d.subarray(4);
+      if(!reported||reported>0x20000||chunk.length>480)throw new Error("invalid preset savefile chunk");
+      if(total!==null&&reported!==total)throw new Error("preset savefile size changed during transfer");
+      if(total===null){total=reported;out=new Uint8Array(total);}
+      const expected=Math.min(480,total-offset);if(chunk.length!==expected)throw new Error("truncated preset savefile chunk");
+      out.set(chunk,offset);
+      }
+      return out;
+      }
+      async restorePresetSavefile(raw){
+      const total=raw.length;
+      if(total===0||total>0x20000)throw new Error("invalid preset-savefile image");
+      // zlib.crc32 of the whole image (the DSP verifies it before touching flash)
+      let crc=0xFFFFFFFF;
+      for(let i=0;i<total;i++){crc^=raw[i];for(let k=0;k<8;k++)crc=((crc>>>1)^(0xEDB88320*(crc&1)))>>>0;}
+      crc=(crc^0xFFFFFFFF)>>>0;
+      const begin=new Uint8Array(8);
+      new DataView(begin.buffer).setUint32(0,total,true);new DataView(begin.buffer).setUint32(4,crc,true);
+      await this._chk(await this.request(CMD.PRESET_RESTORE_BEGIN,begin),"restore begin");
+      try{
+        for(let offset=0;offset<total;offset+=480){
+          const chunk=raw.subarray(offset,Math.min(480,total-offset));
+          const payload=new Uint8Array(4+chunk.length);
+          new DataView(payload.buffer).setUint32(0,offset,true);
+          payload.set(chunk,4);
+          await this._chk(await this.request(CMD.PRESET_RESTORE_CHUNK,payload),"restore chunk");
+        }
+        await this._chk(await this.request(CMD.PRESET_RESTORE_COMMIT,new Uint8Array(0)),"restore commit");
+      }catch(e){try{await this.request(CMD.PRESET_RESTORE_ABORT,new Uint8Array(0));}catch(_){}throw e;}
+      return total;
+      }
+  async getCurrentFx(){return (await this._chk(await this.request(CMD.GET_CURRENT_FX,new Uint8Array(0)),"cur")).data[0];}
+  async getMem(){return parseMem((await this._chk(await this.request(CMD.GET_MEMSTATS,new Uint8Array(0)),"mem")).data);}
+  async getCpu(){return parseCpu((await this._chk(await this.request(CMD.GET_CPULOAD,new Uint8Array(0)),"cpu")).data);}
+  async getInfo(){try{const d=(await this._chk(await this.request(CMD.GET_INFO,new Uint8Array(0)),"info")).data;
+    const b=new TextDecoder().decode(d).split(/\0/);return {build:(b.find(x=>/^\d\d\/\d\d/.test(x))||"")+"",release:(b.find((x,i)=>i>0&&/^\d\d\/\d\d/.test(x))||"")+""};}catch(e){return {build:"—",release:"—"};}}
+  async setLoop(l,slots){await this._chk(await this.request(CMD.SET_LOOP,new Uint8Array([l,...packLoop(slots)])),"set_loop");}
+  async setParam(fx,idx,val,ptype){if(ptype===P.POT)val=potToDev(val);await this._chk(await this.request(CMD.SET_PARAM,new Uint8Array([fx,idx,val&0xFF])),"set_param");}
+  async setBypass(a){await this._chk(await this.request(CMD.SET_BYPASS,new Uint8Array(a.map(v=>v&1))),"set_bypass");}
+  async setCurrentFx(i){await this._chk(await this.request(CMD.SET_CURRENT_FX,new Uint8Array([i])),"set_fx");}
+  async presetUp(){await this._chk(await this.request(CMD.PRESET_UP,new Uint8Array(0)),"up");}
+  async presetDown(){await this._chk(await this.request(CMD.PRESET_DOWN,new Uint8Array(0)),"down");}
+  async setMode(m){await this._chk(await this.request(CMD.SET_MODE,new Uint8Array([m&3])),"mode");}
+  async savePreset(){return this._chk(await this.request(CMD.SAVE_PRESET,new Uint8Array(0)),"save");}
+  async fwUpdate(){return this._chk(await this.request(CMD.FW_UPDATE_REQ,new Uint8Array(0)),"fw");}
+  async disconnect(){
+    this._closed=true;
+    try{this.reader?.releaseLock();}catch(e){}
+    try{this.writer?.releaseLock();}catch(e){}
+    try{await this.port?.close();}catch(e){}
+    this.port=null;this.reader=null;this.writer=null;
+    this.pending.forEach(p=>p.reject(new Error("disconnected")));this.pending.clear();
+  }
+}
+
+/* =========================================================================
+   4. App state + DOM
+   ========================================================================= */
+const $=s=>document.querySelector(s);
+/* preset-visibility start */
+// DSP convention (same as effect state: 0 = ON): a loop-boundary bypass
+// is ENGAGED at raw byte 0; any nonzero byte (incl. 0xFF) means chained.
+const bpOn=v=>v===0;
+function describeActivePatch(preset,loops,bypass){
+  const label=String.fromCharCode(preset.major)+preset.minor+" / "+"ABCD"[preset.mode];
+  const effects=loops.flat().filter(s=>s.name&&s.name!=="NONE").map(s=>s.name+(s.state===0?" ON":" OFF"));
+  const open=["L12","L23","L34"].filter((_,i)=>bpOn(bypass[i]));
+  return label+" · "+(effects.length?effects.join(", "):"no loaded effects")+
+    " · "+(open.length?open.join("/")+" open":"loops chained")+
+    (bpOn(bypass[0])?" · L1 → OUT1":"")+
+    (bypass.every(bpOn)?" · OUT4 takes IN4":"");
+}
+function inspectPresetBank(raw){
+  // Firmware preset_saves_tst: 12×10 names, 12×12 values, then 4×(3 route + 12 states).
+  // Reject unknown layouts rather than interpreting arbitrary backup bytes as settings.
+  const recordSize=324;
+  if(!(raw instanceof Uint8Array)||raw.length!==recordSize*45)throw new Error("unsupported DSP preset-bank layout");
+  const rows=[];
+  for(let i=0;i<45;i++){
+    const offset=i*recordSize,names=[];
+    for(let slot=0;slot<12;slot++){
+      let name="";
+      for(let n=0;n<10;n++){
+        const byte=raw[offset+slot*10+n];
+        if(byte===0||byte===255)break;
+        if(byte<32||byte>126)throw new Error("unsupported DSP preset name encoding");
+        name+=String.fromCharCode(byte);
+      }
+      names.push(name==="NONE"?"":name);
+    }
+    if(!names.some(Boolean))continue;
+    const modes=[];
+    for(let mode=0;mode<4;mode++){
+      const start=offset+264+mode*15,on=[],off=[];
+      names.forEach((name,slot)=>{if(name)(raw[start+3+slot]===0?on:off).push(name);});
+      modes.push({label:"ABCD"[mode],on,off,bypass:Array.from(raw.subarray(start,start+3),v=>v?1:0)});
+    }
+    rows.push({label:String.fromCharCode(65+Math.floor(i/9))+(i%9+1),modes});
+  }
+  return rows;
+}
+async function backupPresetBank(backend,includeLive){
+  if(includeLive)await backend.savePreset();
+  return backend.getPresetSavefile();
+}
+function assertLivePresetInBank(raw,live){
+  if(!(raw instanceof Uint8Array)||raw.length!==324*45)throw new Error("unsupported DSP preset-bank layout");
+  const {major,minor,mode}=live.preset;
+  if(major<65||major>69||minor<1||minor>9||mode<0||mode>3)throw new Error("invalid live preset selection");
+  const base=((major-65)*9+minor-1)*324,states=base+264+mode*15;
+  const slots=live.loops.flat();
+  if(slots.length!==12)throw new Error("invalid live effect chain");
+  for(let slot=0;slot<12;slot++){
+    let saved="";
+    for(let n=0;n<10;n++){
+      const byte=raw[base+slot*10+n];
+      if(byte===0||byte===255)break;
+      saved+=String.fromCharCode(byte);
+    }
+    const actual=slots[slot].name||"";
+    if((saved==="NONE"?"":saved)!==(actual==="NONE"?"":actual) ||
+       (actual!==""&&actual!=="NONE"&&(raw[states+3+slot]===0)!==(slots[slot].state===0))){
+      throw new Error("DSP saved bank does not contain the current live preset/slot settings");
+    }
+  }
+  if(live.bypass.some((v,i)=>(raw[states+i]===0)!==(v===0)))
+    throw new Error("DSP saved bank does not contain the current live bypass settings");
+}
+/* preset-visibility end */
+const state={
+  backend:new Demo(),
+  mode:"demo",           // "demo" | "live"
+  preset:{major:65,minor:1,mode:0},
+  loops:Demo.prototype&&new Demo().loops, // replaced below
+  bypass:[1,1,1],params:Array.from({length:12},()=>Array.from({length:12},()=>[0,0,""])),
+  catalog:CATALOG, currentFx:0, mem:null, cpu:null, info:{build:"—",release:"—"},
+  selectedFx:0, activeParam:-1, dragging:new Set(), pollBusy:false,
+};
+// seed demo state directly
+(function seedDemo(){
+  const d=new Demo();state.loops=d.loops;state.catalog=d.catalog;state.preset={...d.preset};
+  state.bypass=[...d.bypass];state.params=d.params;state.cpu={...d.cpu};state.mem={...d.mem};state.info={...d.info};
+})();
+
+/* --- build static DOM --- */
+function buildChain(){
+  const c=$("#chain");c.innerHTML="";
+  for(let L=1;L<=NUM_LOOPS;L++){
+    const lane=el("div","lane");lane.dataset.loop=L;
+    const tag=el("div","loop-tag");tag.innerHTML="<b>L"+L+"</b><span>Loop</span>";lane.appendChild(tag);
+    const inP=el("div","port in","IN"); lane.appendChild(inP);   // dimmed in renderChain only while its boundary bypass is active
+    for(let S=0;S<SLOTS_PER_LOOP;S++){
+      const fx=(L-1)*3+S;
+      lane.appendChild(el("div","arrow"));
+      const slot=el("div","slot");slot.dataset.fx=fx; if(S===0)slot.dataset.first=L;
+      slot.innerHTML='<div class="slot-plate"><span class="dot"></span><span class="nm">—</span><span class="sz"></span></div>'+
+                     '<div class="slot-foot"><span class="lbl">active</span>'+
+                     '<div class="pill" role="switch" aria-checked="false"><div class="knob"></div></div></div>';
+      slot.addEventListener("click",()=>selectFx(fx));
+      slot.querySelector(".pill").addEventListener("click",e=>{e.stopPropagation();toggleSlot(fx);});
+      slot.addEventListener("contextmenu",e=>{e.preventDefault();showCtx(e.clientX,e.clientY,fx);});
+      lane.appendChild(slot);
+    }
+    lane.appendChild(el("div","arrow"));
+    const outP=el("div","port out","OUT"); lane.appendChild(outP);   // dimmed in renderChain only while its boundary bypass is active
+    c.appendChild(lane);
+    // inter-loop bypass bridge routing this loop's output into the next lane
+    if(L<NUM_LOOPS){
+      const A=L,B=L+1;
+      const bridge=el("div","bridge");bridge.dataset.gap=B;
+      bridge.innerHTML='<label class="bypass"><input type="checkbox"><span>BYPASS L'+A+'\u2192L'+B+'</span></label>';
+      bridge.querySelector("input").addEventListener("change",e=>onBypass("L"+A+B,e.target.checked?1:0));
+      c.appendChild(bridge);
+    }
+  }
+  // SVG overlay: active-bypass routes drawn OUT(n) -> first effect of loop (n+1)
+  const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+  svg.id="routeOverlay";c.appendChild(svg);
+}
+/* For each active bypass, route a glowing line from the LAST effect of loop n
+   down & left into the first effect of loop (n+1) so the user sees where the signal goes. */
+function drawRoutes(){
+  const chain=document.querySelector(".chain"),svg=document.getElementById("routeOverlay");
+  const bp=state.bypass||[]; if(!chain||!svg)return;
+  const W=chain.clientWidth,H=chain.clientHeight;
+  svg.setAttribute("viewBox","0 0 "+W+" "+H);svg.setAttribute("width",W);svg.setAttribute("height",H);
+  const cr=chain.getBoundingClientRect();
+  const rel=e=>{const r=e.getBoundingClientRect();return{x:r.left-cr.left,y:r.top-cr.top,w:r.width,h:r.height};};
+  let d="";
+  for(let i=0;i<bp.length;i++){
+    if(!bpOn(bp[i]))continue;
+    const n=i+1;
+    const laneEl=chain.querySelector('.lane[data-loop="'+n+'"]');
+    const sl=laneEl?laneEl.querySelectorAll('.slot'):[];
+    const src=sl.length?sl[sl.length-1]:null;   // last effect of loop n
+    const fx1=chain.querySelector('.lane[data-loop="'+(n+1)+'"] .slot[data-first="'+(n+1)+'"]');
+    if(!src||!fx1)continue;
+    const o=rel(src),f=rel(fx1);
+    const sx=o.x+o.w/2,sy=o.y+o.h, ex=f.x+f.w/2,ey=f.y, my=(sy+ey)/2;
+    d+='<path class="rt" d="M'+sx.toFixed(1)+","+sy.toFixed(1)+" L"+sx.toFixed(1)+","+my.toFixed(1)+" L"+ex.toFixed(1)+","+my.toFixed(1)+" L"+ex.toFixed(1)+","+(ey-14).toFixed(1)+'"/>';
+    d+='<path class="rt-ah" d="M"+(ex-8).toFixed(1)+","+(ey-14).toFixed(1)+" L"+(ex+8).toFixed(1)+","+(ey-14).toFixed(1)+" L"+ex.toFixed(1)+","+(ey-1).toFixed(1)+" Z"/>';
+  }
+  svg.innerHTML=d;
+}
+function buildParams(){
+  const body=$("#paramsBody");body.innerHTML="";
+  state.paramEls=[];
+  const grid=el("div","params-grid");grid.id="paramsGrid";
+  for(let i=0;i<MAX_PARAMS;i++){
+    const c=el("div","ctl");c.dataset.i=i;c.tabIndex=0;
+    c.innerHTML='<span class="kname">—</span><div class="ckbody"></div><span class="kval">—</span>';
+    bindCtl(c,i);
+    grid.appendChild(c);
+    state.paramEls.push({root:c,name:c.querySelector(".kname"),body:c.querySelector(".ckbody"),val:c.querySelector(".kval"),builtAs:null});
+  }
+  body.appendChild(grid);
+  const em=el("div","params-empty");em.id="paramsEmpty";
+  em.innerHTML='Select an effect in the <b>Signal Chain</b> to load its parameters, or double-click a name in the <b>Effect Catalog</b> to load it into the selected slot.';
+  body.appendChild(em);
+}
+/* knob / button interaction: click to focus, wheel to turn, drag to scrub, keys to fine-tune */
+let _pwT=null;const _pend=new Set();
+function bindCtl(root,i){
+  root.addEventListener("click",()=>setActiveParam(i));
+  root.addEventListener("wheel",ev=>{
+    ev.preventDefault();
+    const [type]=state.params[state.selectedFx][i];
+    if(type===P.UNUSED)return;
+    setActiveParam(i);
+    if(type===P.POT)nudgeParam(i,(ev.deltaY>0?-1:1)*(ev.shiftKey?5:1));
+    else if(type===P.BTN)setBtn(i,ev.deltaY>0?0:1);
+  },{passive:false});
+  let dy=null,sval=0;
+  root.addEventListener("pointerdown",ev=>{
+    if(state.params[state.selectedFx][i][0]!==P.POT)return;
+    setActiveParam(i);dy=ev.clientY;sval=state.params[state.selectedFx][i][1];
+    state.dragging.add(i);root.setPointerCapture(ev.pointerId);
+  });
+  root.addEventListener("pointermove",ev=>{if(dy===null)return;nudgeTo(i,sval+Math.round((dy-ev.clientY)*0.6));});
+  const end=()=>{if(dy===null)return;dy=null;state.dragging.delete(i);flushAll();};
+  root.addEventListener("pointerup",end);
+  root.addEventListener("pointercancel",end);
+  root.addEventListener("keydown",ev=>{
+    const [type]=state.params[state.selectedFx][i];
+    if(type===P.UNUSED)return;
+    setActiveParam(i);
+    const st=ev.shiftKey?10:1;
+    if(type===P.POT){
+      if(ev.key==="ArrowUp"||ev.key==="ArrowRight"){nudgeParam(i,st);ev.preventDefault();}
+      else if(ev.key==="ArrowDown"||ev.key==="ArrowLeft"){nudgeParam(i,-st);ev.preventDefault();}
+      else if(ev.key==="Home"){nudgeTo(i,0);ev.preventDefault();}
+      else if(ev.key==="End"){nudgeTo(i,100);ev.preventDefault();}
+    }else if(type===P.BTN&&(ev.key===" "||ev.key==="Enter")){toggleBtn(i);ev.preventDefault();}
+  });
+}
+function setActiveParam(i){state.activeParam=i;}
+function nudgeTo(i,v){
+  v=Math.max(0,Math.min(100,v));
+  state.params[state.selectedFx][i][1]=v;
+  owMark(state.selectedFx*16+i,v);
+  state.dragging.add(i);_pend.add(i);
+  const k=state.paramEls[i].body.querySelector(".pot");
+  if(k)k.style.setProperty("--val",v);
+  state.paramEls[i].val.textContent=v;
+  scheduleFlush();
+}
+function nudgeParam(i,d){const c=state.params[state.selectedFx][i];nudgeTo(i,c[1]+d);}
+function toggleBtn(i){const c=state.params[state.selectedFx][i];if(c[0]!==P.BTN)return;setBtn(i,c[1]===0?1:0);}
+function setBtn(i,on){
+  const c=state.params[state.selectedFx][i];if(c[0]!==P.BTN)return;
+  c[1]=on?1:0;
+  const b=state.paramEls[i].body.querySelector(".btnctl");
+  if(b){b.classList.toggle("on",on);b.setAttribute("aria-checked",on);b.textContent=on?"ON":"OFF";}
+  if(!needBoard())return;
+  void state.backend.setParam(state.selectedFx,i+1,on?1:0,P.BTN);
+  owMark(state.selectedFx*16+i,on?1:0);
+  flash("param "+(c[2]||i)+" → "+(on?"ON":"OFF"));
+}
+function scheduleFlush(){if(_pwT)clearTimeout(_pwT);_pwT=setTimeout(flushAll,180);}
+function flushAll(){if(_pwT){clearTimeout(_pwT);_pwT=null;}[..._pend].forEach(flushParam);_pend.clear();}
+function flushParam(i){
+  _pend.delete(i);
+  const sel=state.selectedFx,[type,val,name]=state.params[sel][i];
+  if(type===P.UNUSED)return;
+  state.dragging.delete(i);
+  if(!needBoard())return;
+  void state.backend.setParam(sel,i+1,type===P.BTN?(val?1:0):val,type);
+  flash("param "+(name||i)+" → "+(type===P.BTN?(val?"ON":"OFF"):val));
+}
+function buildCatalog(){
+  const body=$("#catBody");body.innerHTML="";
+  state.catalog.forEach((c,i)=>{
+    const it=el("div","cat-item");it.dataset.name=c.name;
+    it.innerHTML='<span class="dot" style="background:rgb('+c.color+');color:rgb('+c.color+')"></span><span class="nm">'+c.name+'</span><span class="idx">'+String(i+1).padStart(2,"0")+'</span>';
+    it.addEventListener("dblclick",()=>loadEffect(c.name));
+    body.appendChild(it);
+  });
+  $("#catCount").textContent=state.catalog.length+" effects · double-click to load";
+}
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
+
+/* =========================================================================
+   5. Rendering
+   ========================================================================= */
+const fmtK=b=>b>=1048576?(b/1048576).toFixed(2)+"M":b>=1024?(b/1024).toFixed(1)+"K":b+"B";
+function render(){
+  renderPreset();renderMem();renderCpu();renderChain();renderParams();
+}
+function renderPreset(){
+  const ch=String.fromCharCode(state.preset.major);
+  $("#presetDisplay").textContent=ch+state.preset.minor;
+  document.querySelectorAll("#modes .mode").forEach(m=>m.classList.toggle("active",+m.dataset.mode===state.preset.mode));
+  const b=state.info.build||"—",r=state.info.release||"—";
+  $("#fwLine").textContent="FW "+(b?b:"—")+" · release "+(r?r:"—");
+  $("#patchSummary").textContent=(state.mode==="live"?"DSP live: ":"Demo: ")+
+    describeActivePatch(state.preset,state.loops,state.bypass);
+}
+function renderMem(){
+  const m=state.mem;if(!m)return;
+  setBar("mram",m.pool_used,m.pool_total,fmtK(m.pool_used)+" / "+fmtK(m.pool_total));
+  setBar("msram",m.heap_used,m.heap_total,fmtK(m.heap_used)+" / "+fmtK(m.heap_total));
+  setBar("msdram",m.heap_free,m.heap_total,fmtK(m.heap_free)+" / "+fmtK(m.heap_total));
+}
+function setBar(id,used,total,val){
+  const frac=total>0?Math.max(0,Math.min(1,used/total)):0;
+  const bar=$("#"+id+"Bar"),lbl=$("#"+id+"Val");
+  bar.style.width=(frac*100).toFixed(1)+"%";
+  const pct=frac*100;
+  bar.className="bar-fill "+(pct>=95?"red":pct>=70?"yellow":"green");
+  lbl.textContent=val;
+}
+function renderCpu(){
+  const c=state.cpu;if(!c||!c.budget)return;
+  const frac=Math.max(0,Math.min(1,c.avg/c.budget));      // headroom
+  const load=Math.max(0,Math.min(100,Math.round((1-frac)*100)));
+  const bar=$("#cpuBar");bar.style.width=(frac*100).toFixed(1)+"%";
+  bar.className="bar-fill "+(load>=90?"red":load>=70?"yellow":"green");
+  $("#cpuVal").textContent="fx "+(c.avg/1000).toFixed(1)+"/"+(c.peak/1000).toFixed(1)+"µs · "+load+"%";
+}
+function renderChain(){
+  document.querySelectorAll(".slot").forEach(slot=>{
+    const fx=+slot.dataset.fx,L=Math.floor(fx/3),S=fx%3,s=state.loops[L][S];
+    const hasFx=!!s.name;
+    slot.classList.toggle("sel",fx===state.selectedFx);
+    slot.classList.toggle("empty",!hasFx);
+    slot.classList.toggle("off",hasFx&&s.state!==0);
+    const dot=slot.querySelector(".dot"),nm=slot.querySelector(".nm"),sz=slot.querySelector(".sz");
+    if(hasFx){
+      const col="rgb("+s.color+")";
+      dot.style.background=col;dot.style.color=col;
+      nm.textContent=s.name;
+      const size=FX_SIZE[s.name]||0;
+      sz.textContent=size?fmtK(size):"";
+    }else{dot.style.background="rgba(255,255,255,.15)";dot.style.color="transparent";nm.textContent="—";sz.textContent="";}
+    const pill=slot.querySelector(".pill"),on=s.state===0;
+    pill.classList.toggle("on",on);pill.setAttribute("aria-checked",on);
+  });
+  document.querySelectorAll(".bridge").forEach(br=>{
+    const B=+br.dataset.gap,on=bpOn(state.bypass[B-2]); // bridges L12/L23/L34 → bypass[0..2]
+    br.classList.toggle("on",on);
+    const inp=br.querySelector("input");
+    if(inp) inp.checked=on;
+    // dim this boundary's OUT / IN jacks only while that bypass routes around them
+    const outP=document.querySelector('.lane[data-loop="'+(B-1)+'"] .port.out');
+    const inP=document.querySelector('.lane[data-loop="'+B+'"] .port.in');
+    if(outP)outP.classList.toggle("dis",on);
+    if(inP)inP.classList.toggle("dis",on);
+  });
+  drawRoutes();
+}
+function renderParams(){
+  const L=Math.floor(state.selectedFx/3),S=state.selectedFx%3,s=state.loops[L][S];
+  $("#paramTitle").textContent=s.name?("slot "+(L+1)+"·"+(S+1)+" — "+s.name):("empty slot "+(L+1)+"·"+(S+1));
+  const grid=$("#paramsGrid"),rows=state.params[state.selectedFx];
+  let nUsed=0;for(let i=0;i<MAX_PARAMS;i++){if(rows[i][0]!==P.UNUSED)nUsed++;}
+  if(nUsed===0){grid.style.display="none";$("#paramsEmpty").style.display="block";return;}
+  grid.style.display="grid";$("#paramsEmpty").style.display="none";grid.classList.toggle("reading",!!state._reading);
+  grid.style.gridTemplateColumns="repeat("+Math.max(1,Math.ceil(nUsed/2))+",minmax(0,1fr))";
+  for(let i=0;i<MAX_PARAMS;i++){
+    const e=state.paramEls[i],[type,val,name]=rows[i],drag=state.dragging.has(i);
+    const desired=type===P.POT?"pot":type===P.BTN?"btn":"idle";
+    if(e.builtAs!==desired){
+      if(desired==="pot")e.body.innerHTML='<div class="pot"><div class="ring"></div><div class="face"></div><div class="ptr"></div></div>';
+      else if(desired==="btn"){
+        e.body.innerHTML='<button class="btnctl" role="switch" aria-checked="false">OFF</button>';
+        e.body.querySelector(".btnctl").addEventListener("click",()=>toggleBtn(i));
+      }
+      else e.body.innerHTML='<div class="pot idle"><div class="face"></div></div>';
+      e.root.classList.toggle("has",desired!=="idle");
+      e.builtAs=desired;
+    }
+    e.name.textContent=name||"—";
+    e.root.style.display=desired==="idle"?"none":"";
+    e.root.classList.toggle("active",i===state.activeParam&&desired!=="idle");
+    if(desired==="pot"){
+      const k=e.body.querySelector(".pot");
+      if(!drag){k.style.setProperty("--val",val);e.val.textContent=state._reading?"…":val;}
+    }else if(desired==="btn"){
+      const b=e.body.querySelector(".btnctl"),on=val!==0;
+      b.classList.toggle("on",on);b.setAttribute("aria-checked",on);b.textContent=on?"ON":"OFF";
+      e.val.textContent="";
+    }else e.val.textContent="—";
+  }
+}
+
+/* =========================================================================
+   6. Actions (writes)
+   ========================================================================= */
+function flash(msg){const l=$("#statusLine");l.textContent=msg;l.classList.add("flash");clearTimeout(flash._t);flash._t=setTimeout(()=>l.classList.remove("flash"),1600);}
+function selectFx(fx){
+  state.selectedFx=fx;state.activeParam=-1;
+  state._reading=true;                  // fresh params in flight: panel shows a "reading" state, not the stale pots
+  state.backend.setCurrentFx(fx);
+  renderChain();renderParams();
+  void poll(false);                     // pull this effect's real params now, not on the next 80ms tick
+}
+function toggleSlot(fx){
+  const L=Math.floor(fx/3),S=fx%3;
+  state.loops[L][S].state=state.loops[L][S].state===0?1:0;
+  void state.backend.setLoop(L+1,state.loops[L]);
+  owMark("s"+fx,state.loops[L][S],fpSlot);
+  flash("slot "+(L+1)+"·"+(S+1)+" "+(state.loops[L][S].state===0?"on":"off"));
+  render();
+}
+function loadEffect(name){
+  const fx=state.selectedFx,L=Math.floor(fx/3),S=fx%3;
+  const c=state.catalog.find(x=>x.name===name);if(!c)return;
+  state.loops[L][S]={state:0,name,color:[...c.color]};
+  void state.backend.setLoop(L+1,state.loops[L]);
+  owMark("s"+fx,state.loops[L][S],fpSlot);
+  flash("loaded "+name+" → slot "+(L+1)+"·"+(S+1));
+  render();
+}
+function onBypass(gapLabel,val){
+  // gapLabel like "L12" → bypass index 0; val=1 = user engaged the bypass.
+  // Raw DSP byte is inverted (0 = engaged), so map before sending.
+  const idx={"L12":0,"L23":1,"L34":2}[gapLabel];if(idx==null)return;
+  const byte=val?0:1;
+  const arr=state.bypass.slice();arr[idx]=byte;state.bypass=arr;
+  void state.backend.setBypass(arr);
+  owMark("b"+idx,byte);
+  flash("bypass "+gapLabel+" "+(val?"ON":"OFF"));
+  renderChain();
+}
+function writeParam(i,val){
+  const sel=state.selectedFx,r=state.params[sel][i];
+  if(r[0]===P.UNUSED)return;
+  state.params[sel][i][1]=val;
+  void state.backend.setParam(sel,i+1,val,r[0]);
+  owMark(sel*16+i,val);
+  flash("param "+(r[2]||i)+" → "+val);
+}
+function needBoard(){ // block writes when offline so we never fake a change on a dead link
+  if(state.mode==="disconnected"){flash("board offline — connect it first");return false;}
+  return true;
+}
+async function onPreset(dir){
+  if(!needBoard())return;
+  try{dir>0?await state.backend.presetUp():await state.backend.presetDown();}
+  catch(e){flash("preset: "+e.message);return;}
+  // optimistic local move so the display reacts instantly; poll reconciles to the board
+  let{major,minor}=state.preset;
+  if(dir>0){minor++;if(minor>9){minor=1;major=major>=68?65:major+1;}}
+  else{minor--;if(minor<1){minor=9;major=major<=65?68:major-1;}}
+  state.preset={major,minor,mode:state.preset.mode};
+  owMark("preset",state.preset,fpPreset);
+  render();
+}
+function onMode(m){
+  if(!needBoard())return;
+  state.preset.mode=m;void state.backend.setMode(m);
+  owMark("preset",state.preset,fpPreset);
+  flash("mode "+String.fromCharCode(65+m));render();
+}
+async function onSave(){if(!needBoard())return;try{await state.backend.savePreset();flash("preset saved to flash");}catch(e){flash("save: "+e.message);}}
+function setPresetFileBusy(busy){
+  state._presetFileBusy=busy;
+  ["#saveFileBtn","#loadFileBtn","#backupLiveBtn","#backupAllBtn","#showBankBtn","#restoreAllBtn","#saveBtn"].forEach(sel=>$(sel).disabled=busy);
+}
+async function onShowSavedBank(){
+  if(!needBoard()||state.mode!=="live"){flash("connect to the DSP to inspect saved presets");return;}
+  setPresetFileBusy(true);
+  try{
+    const rows=inspectPresetBank(await state.backend.getPresetSavefile());
+    const list=$("#bankList");list.replaceChildren();
+    for(const row of rows){
+      const entry=document.createElement("div");entry.className="bank-entry";
+      entry.textContent=row.label+"\n"+row.modes.map(m=>m.label+": "+
+        [...m.on.map(n=>n+" ON"),...m.off.map(n=>n+" OFF")].join(", ")+
+        " · "+(["L12","L23","L34"].filter((_,i)=>bpOn(m.bypass[i])).join("/")||"no")+" open").join("\n");
+      list.appendChild(entry);
+    }
+    if(!rows.length)list.textContent="No named effects in the stored bank.";
+    $("#bankDialog").showModal();
+  }catch(e){flash("saved preset inspection: "+e.message);}
+  finally{setPresetFileBusy(false);}
+}
+function presetFilename(snapshot){
+  const label=(snapshot.source_preset||"preset").replace(/[^A-Za-z0-9_-]/g,"_");
+  return label+".sabpreset.json";
+}
+async function onExportPresetFile(){
+  if(!needBoard())return;
+  const proposed=(String.fromCharCode(state.preset.major)+state.preset.minor)+".sabpreset.json";
+  // Invoke the native picker before any await so browsers retain user activation.
+  const picker=window.showSaveFilePicker?window.showSaveFilePicker({suggestedName:proposed,types:[{description:"SABv3 preset",accept:{"application/json":[".sabpreset.json",".json"]}}]}):null;
+  setPresetFileBusy(true);flash("reading all effects and modes…");
+  try{
+    const [rawSnapshot,handle]=await Promise.all([
+      state.backend.getPresetSnapshot(),picker||Promise.resolve(null),
+    ]);
+    const snapshot=validatePresetSnapshot(rawSnapshot);
+    const text=JSON.stringify(snapshot,null,2)+"\n";
+    if(handle){const w=await handle.createWritable();await w.write(text);await w.close();flash("saved preset file: "+handle.name);}
+    else{
+      const blob=new Blob([text],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+      a.href=url;a.download=presetFilename(snapshot);document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      flash("preset file downloaded · choose its folder in your browser");
+    }
+  }catch(e){if(e.name!=="AbortError")flash("file save: "+e.message);}
+  finally{setPresetFileBusy(false);if(state.mode!=="disconnected")void poll(true);}
+}
+function onChoosePresetFile(){if(!needBoard())return;$("#presetFileInput").value="";$("#presetFileInput").click();}
+async function onRecallPresetFile(ev){
+  const file=ev.target.files&&ev.target.files[0];if(!file||!needBoard())return;
+  try{
+    const names=new Set(state.catalog.map(c=>c.name));
+    const snapshot=validatePresetSnapshot(JSON.parse(await file.text()),names);
+    if(!window.confirm("Recall "+file.name+" into the currently selected DSP preset?\n\nThis updates the live settings, including modes A–D. It does not save to DSP flash; use ‘Save preset to DSP flash’ if you want it to survive power-off."))return;
+    setPresetFileBusy(true);flash("applying preset file…");
+    await state.backend.applyPresetSnapshot(snapshot);
+    state._ow={};flash("preset recalled · not written to DSP flash");
+  }catch(e){flash("file recall: "+e.message);}
+  finally{setPresetFileBusy(false);if(state.mode!=="disconnected")void poll(true);}
+}
+async function onBackupAllPresets(includeLive=false){
+  if(!needBoard())return;
+  if(state.mode!=="live"){flash("connect to the DSP bridge before backing up its preset storage");return;}
+  if(state.backend.mock&&!window.confirm("The bridge is in MOCK mode. This exports simulated bytes, not the DSP's flash. Continue?"))return;
+  const picker=window.showSaveFilePicker?window.showSaveFilePicker({suggestedName:"sabv3-preset-store.bin",types:[{description:"SABv3 DSP preset storage",accept:{"application/octet-stream":[".bin"]}}]}):null;
+  setPresetFileBusy(true);flash(includeLive?"saving live preset and reading complete DSP preset storage…":"reading saved DSP flash (unsaved live edits excluded)…");
+  try{
+    const handle=picker?await picker:null;
+    if(includeLive&&!window.confirm("Save the current live preset/mode to DSP flash before exporting all 45 presets? This writes preset flash. Cancel leaves the DSP unchanged and creates no backup."))return;
+    let live=null;
+    if(includeLive){
+      const S=state.backend.pollBundle?await state.backend.pollBundle(state.selectedFx):null;
+      live=S?{preset:S.preset,loops:S.loops,bypass:S.bypass}:
+        {preset:{...state.preset},loops:state.loops.map(loop=>loop.map(s=>({...s}))),bypass:[...state.bypass]};
+      flash("saving live preset to DSP flash before export…");
+    }
+    const raw=await backupPresetBank(state.backend,includeLive);
+    if(!(raw instanceof Uint8Array)||raw.length===0||raw.length>0x20000)throw new Error("invalid preset-savefile image");
+    if(live)assertLivePresetInBank(raw,live);
+    if(handle){const w=await handle.createWritable();await w.write(raw);await w.close();flash("backed up "+raw.length+" bytes to "+handle.name);}
+    else{
+      const blob=new Blob([raw],{type:"application/octet-stream"}),url=URL.createObjectURL(blob),a=document.createElement("a");
+      a.href=url;a.download="sabv3-preset-store.bin";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      flash((includeLive?"Live preset saved; ":"Saved flash only; unsaved edits excluded; ")+"DSP bank downloaded · "+raw.length+" bytes");
+    }
+  }catch(e){if(e.name!=="AbortError")flash("preset-store backup: "+e.message);}
+  finally{setPresetFileBusy(false);if(state.mode!=="disconnected")void poll(false);}
+}
+function onChooseRestoreFile(){if(!needBoard())return;$("#restoreFileInput").value="";$("#restoreFileInput").click();}
+async function onRestoreAllPresets(ev){
+  const file=ev.target.files&&ev.target.files[0];if(!file||!needBoard())return;
+  if(state.mode!=="live"){flash("connect to the DSP bridge before restoring its preset storage");return;}
+  let raw;
+  try{raw=new Uint8Array(await file.arrayBuffer());}catch(e){flash("restore: "+e.message);return;}
+  if(raw.length!==45*324){flash("restore: file is "+raw.length+" bytes — expected a 14580-byte full DSP preset-store backup");return;}
+  const selected=String.fromCharCode(state.preset.major)+state.preset.minor;
+  const saved=inspectPresetBank(raw).find(r=>r.label===selected);
+  const active=saved&&saved.modes[state.preset.mode];
+  const content=active?"ON: "+(active.on.join(", ")||"none")+"; OFF: "+(active.off.join(", ")||"none"):"no effects";
+  const mockNote=state.backend.mock?"\n\n(bridge is in MOCK mode — the simulated store will be replaced, not the DSP's flash.)":"";
+  if(!window.confirm("Restore the complete DSP preset store from "+file.name+"?\n\nSelected "+selected+"/"+"ABCD"[state.preset.mode]+" in this file: "+content+".\n\nThis ERASES the DSP's preset flash sector and replaces all 45 presets with the backup contents. Only do this with a backup you made on this board."+(mockNote?mockNote:"")))return;
+  setPresetFileBusy(true);flash("restoring "+raw.length+" bytes to the DSP…");
+  try{
+    const n=await state.backend.restorePresetSavefile(raw);
+    const readback=await state.backend.getPresetSavefile();
+    if(readback.length!==raw.length||!readback.every((v,i)=>v===raw[i]))throw new Error("DSP flash readback differs from the chosen file");
+    const live=await state.backend.pollBundle(state.selectedFx);
+    assertLivePresetInBank(raw,{preset:live.preset,loops:live.loops,bypass:live.bypass});
+    state._ow={};
+    flash("restored "+n+" bytes · current "+String.fromCharCode(state.preset.major)+state.preset.minor+
+      "/"+"ABCD"[state.preset.mode]+" verified live; View saved presets to see other patches");
+  }catch(e){flash("preset-store restore: "+e.message);}
+  finally{setPresetFileBusy(false);if(state.mode!=="disconnected")void poll(false);}
+}
+function onFw(){
+  const dialog=$("#fwDialog");
+  if(typeof dialog.showModal==="function")dialog.showModal();else flash("Firmware dialog requires a modern browser.");
+}
+function renderFwProgress(p){
+  if(!p)return;
+  const wrap=$("#fwProgressWrap"),fill=$("#fwProgressFill"),pct=Math.max(0,Math.min(100,Number(p.percent)||0));
+  wrap.hidden=false;fill.style.width=pct+"%";fill.setAttribute("aria-valuenow",String(pct));
+  fill.classList.toggle("failed",p.stage==="failed");fill.classList.toggle("complete",p.stage==="complete");
+  $("#fwProgressPct").textContent=pct+"%";
+  $("#fwProgressStage").textContent=[p.device,p.stage&&p.stage.replace(/-/g," ")].filter(Boolean).join(" · ")||"Uploading";
+  $("#fwProgressMessage").textContent=p.message||"";
+}
+async function pollFwProgress(){
+  try{const r=await fetch("/fw-progress",{cache:"no-store"});if(r.ok)renderFwProgress(await r.json());}catch(_){/* the upload response reports bridge failures */}
+}
+async function submitFirmware(ev){
+  ev.preventDefault();
+  if(state.backend.mock){$("#fwStatus").textContent="Firmware upload is unavailable in Demo/Mock mode.";return;}
+  const dsp=$("#dspFirmware").files[0],display=$("#displayFirmware").files[0];
+  if(!dsp&&!display){$("#fwStatus").textContent="Choose a DSP and/or Display .bin file first.";return;}
+  const form=new FormData();if(dsp)form.append("dsp",dsp,dsp.name);if(display)form.append("display",display,display.name);
+  const submit=$("#fwSubmit"),cancel=$("#fwCancel"),status=$("#fwStatus");
+  submit.disabled=true;cancel.disabled=true;state._fwUpdating=true;status.textContent="Updating selected board(s). Keep USB connected; this can take several minutes…";
+  renderFwProgress({active:true,percent:0,stage:"uploading",message:"Sending firmware file(s) to the local updater…"});
+  const progressTimer=setInterval(()=>void pollFwProgress(),350);void pollFwProgress();
+  try{
+    const res=await fetch("/fw-update",{method:"POST",body:form,cache:"no-store"});
+    const body=await res.text();let data;try{data=JSON.parse(body);}catch(_){throw new Error(body||`HTTP ${res.status}`);}
+    if(!res.ok||!data.ok)throw new Error(data.error||body||`HTTP ${res.status}`);
+    status.textContent="Update complete: "+data.updated.join(", ")+". Flash CRC verified and application restarted.";
+    flash("Firmware update complete");
+  }catch(e){status.textContent="Update failed: "+e.message;flash("FW update failed — see dialog");}
+  finally{clearInterval(progressTimer);await pollFwProgress();state._fwUpdating=false;submit.disabled=false;cancel.disabled=false;}
+}
+$("#fwForm").addEventListener("submit",submitFirmware);
+$("#fwCancel").addEventListener("click",()=>$("#fwDialog").close());
+function onPoll(){void poll(true);}
+
+/* context menu */
+const ctx=$("#ctx");let ctxFx=0;
+function showCtx(x,y,fx){ctxFx=fx;ctx.style.left=Math.min(x,innerWidth-200)+"px";ctx.style.top=Math.min(y,innerHeight-120)+"px";ctx.classList.add("show");}
+document.addEventListener("click",e=>{if(!ctx.contains(e.target))ctx.classList.remove("show");});
+$("#ctxCopy").addEventListener("click",()=>{
+  const from=ctxFx,L=Math.floor(from/3);let to=-1;
+  for(let S=0;S<3;S++)if(state.loops[L][S].name===""){to=S;break;}
+  if(to<0){flash("no empty slot in loop "+(L+1));}
+  else{const s=state.loops[L][from%3];state.loops[L][to]={state:s.state,name:s.name,color:[...s.color]};
+    void state.backend.setLoop(L+1,state.loops[L]);owMark("s"+(L*3+to),state.loops[L][to],fpSlot);flash("copied "+s.name+" → slot "+(L+1)+"·"+(to+1));render();}
+  ctx.classList.remove("show");
+});
+$("#ctxClear").addEventListener("click",()=>{
+  const fx=ctxFx,L=Math.floor(fx/3),S=fx%3;
+  state.loops[L][S]={state:1,name:"",color:[0,0,0]};
+  state.params[fx]=Array.from({length:12},()=>[0,0,""]);
+  void state.backend.setLoop(L+1,state.loops[L]);
+  owMark("s"+fx,state.loops[L][S],fpSlot);
+  flash("cleared slot "+(L+1)+"·"+(S+1));render();ctx.classList.remove("show");
+});
+
+/* =========================================================================
+   4b. WebSocket backend (Python bridge) — real board, no Web Serial
+   --------------------------------------------------------------------------
+   The browser is a pure front-end. A local aiohttp process (web/server.py)
+   owns the USB-CDC port and the SABQ protocol; we just speak JSON over a
+   WebSocket on the same origin. No secure-context, no requestPort gesture,
+   no "already open". Each poll is ONE batched RPC mirroring the Python
+   worker, so 80 ms ticks cost one serial round-trip, not twelve.
+   ========================================================================= */
+class WsBackend{
+  static supported(){return typeof WebSocket!=="undefined";}
+  constructor(){this.connected=false;this.mock=false;this.ws=null;this._seq=0;this._pending=new Map();this._info={build:"—",release:"—"};}
+  get supported(){return WsBackend.supported();}
+  _rejectAll(msg){for(const id of [...this._pending.keys()]){const p=this._pending.get(id);this._pending.delete(id);clearTimeout(p.t);p.rej(new Error(msg));}}
+  _send(m,timeoutMs=8000){
+    if(!this.ws||this.ws.readyState!==WebSocket.OPEN)return Promise.reject(new Error("bridge offline"));
+    const id=++this._seq;
+    const p=new Promise((res,rej)=>{const t=setTimeout(()=>{this._pending.delete(id);rej(new Error("rpc timeout: "+m.type));},timeoutMs);this._pending.set(id,{res,rej,t});});
+    this.ws.send(JSON.stringify(Object.assign({id},m)));
+    return p;
+  }
+  _onMsg(txt){
+    let m;try{m=JSON.parse(txt);}catch(e){return;}
+    if(m.id==null||!this._pending.has(m.id))return;
+    const p=this._pending.get(m.id);this._pending.delete(m.id);clearTimeout(p.t);
+    m.ok?p.res(m.data):p.rej(new Error(m.error||"bridge error"));
+  }
+  async connect(){
+    if(this.ws){try{await this.disconnect();}catch(e){}}
+    const proto=location.protocol==="https:"?"wss":"ws";
+    const url=proto+"://"+location.host+"/ws";
+    await new Promise((res,rej)=>{
+      const t=setTimeout(()=>{try{this.ws&&this.ws.close();}catch(e){}rej(new Error("bridge timeout — is web\\server.py running?"));},15000);
+      try{this.ws=new WebSocket(url);}catch(e){clearTimeout(t);rej(new Error("ws unavailable: "+e.message));return;}
+      this.ws.onopen=()=>{clearTimeout(t);res();};
+      this.ws.onerror=()=>{clearTimeout(t);rej(new Error("cannot reach bridge at "+url+" — start web\\server.py first"));};
+      this.ws.onclose=()=>{if(this.connected){this.connected=false;this._rejectAll("disconnected");window.dispatchEvent(new CustomEvent("serial-disconnect"));}};
+      this.ws.onmessage=e=>this._onMsg(e.data);
+    });
+    this.connected=true;
+    const r=await this._send({type:"connect",args:{}});
+    this.mock=r.mock===true;
+    this._info=r.info||{build:"—",release:"—"};
+    return r.catalog||[];
+  }
+  async disconnect(){
+    if(!this.ws)return;
+    this.connected=false;
+    try{await this._send({type:"disconnect",args:{}});}catch(e){}
+    try{this.ws.close();}catch(e){}
+    this.ws=null;
+  }
+  /* live fast-path: one batched read (the Python side runs the whole poll
+     under a single lock and applies the sel_empty guard). */
+  pollBundle(fx){return this._send({type:"poll",args:{fx}}).then(S=>{
+    if(S.profilerBusy)return S;
+    if(S&&Array.isArray(S.params))S.params=S.params.map(r=>r[0]===P.POT?[r[0],potFromDev(r[1]),r[2]]:r);
+    return S;});}
+  getInfo(){return this._send({type:"get_info",args:{}}).then(r=>r&&Object.keys(r).length?r:this._info);}
+  getPresetSnapshot(){return this._send({type:"preset_snapshot",args:{}});}
+  applyPresetSnapshot(preset){return this._send({type:"preset_apply",args:{preset}});}
+  async getPresetSavefile(){
+    const result=await this._send({type:"preset_savefile",args:{}},60000);
+    if(!result||result.format!=="sabv3-preset-savefile"||result.version!==1||!Number.isInteger(result.size)||result.size<=0||result.size>0x20000||typeof result.data_base64!=="string")throw new Error("invalid DSP preset-store response");
+    const binary=atob(result.data_base64);if(binary.length!==result.size)throw new Error("preset-store length mismatch");
+    const raw=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)raw[i]=binary.charCodeAt(i);return raw;
+  }
+  async restorePresetSavefile(raw){
+    if(!raw||raw.length===0||raw.length>0x20000)throw new Error("invalid preset-savefile image");
+    let s="";for(let i=0;i<raw.length;i+=0x8000)s+=String.fromCharCode.apply(null,raw.subarray(i,i+0x8000));
+    const result=await this._send({type:"preset_restore",args:{size:raw.length,data_base64:btoa(s)}},120000);
+    if(!result||!Number.isInteger(result.size)||result.size!==raw.length)throw new Error("DSP did not confirm the restored size");
+    return result.size;
+  }
+  /* writers */
+  setParam(fx,idx,val,ptype){if(ptype===P.POT)val=potToDev(val);return this._fire("set_param",{fx,idx,slot:idx,value:val});}
+  setLoop(l,slots){return this._fire("set_loop",{loop:l,slots:slots.map(s=>({state:s.state,name:s.name,color:s.color}))});}
+  setBypass(b){return this._fire("set_bypass",{b:[b[0],b[1],b[2]]});}
+  setCurrentFx(i){return this._fire("set_current_fx",{fx:i});}
+  setMode(m){return this._fire("set_mode",{mode:m});}
+  savePreset(){return this._send({type:"save_preset",args:{}});}
+  fwUpdate(){return this._send({type:"fw_update",args:{}});}
+  presetUp(){return this._send({type:"preset_up",args:{}});}
+  presetDown(){return this._send({type:"preset_down",args:{}});}
+  /* guitar monitor (PC-side audio, run by the bridge) */
+  monitorScan(){return this._send({type:"monitor_scan",args:{}});}
+  monitorStart(o){return this._send({type:"monitor_start",args:o},15000);}
+  monitorStop(){return this._send({type:"monitor_stop",args:{}});}
+  monitorSet(o){return this._fire("monitor_set",o);}
+  monitorStatus(){return this._send({type:"monitor_status",args:{}});}
+  _fire(type,args){return this._send({type,args}).catch(e=>console.warn("[bridge]",e.message));}
+  tick(){}
+}
+
+/* =========================================================================
+   7. Poll loop
+   ========================================================================= */
+/* ---- optimistic-write reconciliation ------------------------------------
+   A click writes to the board over async serial, but poll() reads the board's
+   value back every 80 ms. Letting that read clobber our value before the board
+   applies the write makes the UI flicker: new → old → new. So we remember every
+   write we make (fingerprint + timestamp). While a write is younger than
+   OW_GRACE the poll keeps OUR value; the moment the board's read-back matches
+   we drop it; if it never matches inside the grace the write was lost and we
+   defer to the board. */
+const OW_GRACE=500;
+const fpSlot=s=>s.state+":"+s.name;
+const fpPreset=p=>p.major+":"+p.minor+":"+p.mode;
+function owMark(key,val,fp){state._ow=state._ow||{};state._ow[key]={v:(fp||String)(val),ts:Date.now()};}
+function owResolve(key,board,local,fp){
+  const w=state._ow&&state._ow[key];if(!w)return board;
+  if((fp||String)(board)===w.v){delete state._ow[key];return board;} // board caught up
+  if(Date.now()-w.ts<OW_GRACE)return local;                            // write in flight
+  delete state._ow[key];return board;                                    // write lost
+}
+async function poll(manual){
+  if(state._fwUpdating||state._presetFileBusy||state.pollBusy)return;state.pollBusy=true;
+  const b=state.backend;
+  try{
+    if(b.tick)b.tick(); // demo: evolve telemetry
+    const t0=performance.now();
+    let preset,loops,bypass,params,currentFx,mem,cpu;const pfx=state.selectedFx;
+    if(b.pollBundle){ /* live: single batched bridge RPC (mirrors the Python worker poll) */
+      const S=await b.pollBundle(state.selectedFx);
+      if(S.profilerBusy)return;
+      preset=S.preset;loops=S.loops;bypass=S.bypass;currentFx=S.currentFx;mem=S.mem||{};cpu=S.cpu||{};
+      params=S.params||[];
+    }else{ /* demo: per-getter + local DSP tick */
+      preset=await b.rawPreset?await b.rawPreset():b.getPreset();
+      loops=[];for(let L=1;L<=4;L++)loops.push(await b.getLoop(L));
+      bypass=await b.getBypass();
+      try{params=await b.getParams(state.selectedFx,MAX_PARAMS);}catch(e){params=Array.from({length:12},()=>[0,0,""]);}
+      currentFx=await b.getCurrentFx();mem=await b.getMem();cpu=await b.getCpu();
+    }
+    if(manual&&!state.info.build){state.info=await b.getInfo().catch(()=>state.info);}
+    // apply — but keep our in-flight writes authoritative until the board
+    // echoes them back (owResolve) so poll can't flicker the UI back
+    state.currentFx=currentFx;state.mem=mem;state.cpu=cpu;
+    { // preset: reconcile major/minor/mode
+      const pw=state._ow&&state._ow.preset;
+      if(pw){
+        if(fpPreset(preset)===pw.v){delete state._ow.preset;state.preset={major:preset.major,minor:preset.minor,mode:preset.mode};}
+        else if(Date.now()-pw.ts<OW_GRACE){state.preset={major:state.preset.major,minor:state.preset.minor,mode:state.preset.mode};}
+        else{delete state._ow.preset;state.preset={major:preset.major,minor:preset.minor,mode:preset.mode};}
+      }else state.preset={major:preset.major,minor:preset.minor,mode:preset.mode};
+    }
+    state.loops=loops.map((loop,L)=>loop.map((s,S2)=>{
+      const local=(state.loops[L]&&state.loops[L][S2])||{state:0,name:"",color:[0,0,0]};
+      return owResolve("s"+(L*3+S2),s,local,fpSlot);
+    }));
+    // Firmware uses any nonzero byte (including 0xFF) for a CHAINED boundary;
+    // 0 = bypass engaged. Normalize to strictly 0/1 raw bytes (display inverts via bpOn).
+    state.bypass=bypass.map((bv,i)=>owResolve("b"+i,bv?1:0,state.bypass[i],String));
+    // merge device params: preserve an active drag, otherwise reconcile each
+    // value we wrote (so a pot/button read-back can't snap back mid-edit)
+    const prev=state.params[state.selectedFx];
+    const merged=params.map((r,i)=>{
+      if(state.dragging.has(i))return [r[0],prev[i][1],r[2]];
+      return [r[0],owResolve(state.selectedFx*16+i,r[1],prev[i][1],String),r[2]];
+    });
+    while(merged.length<12)merged.push([0,0,""]);
+    const all=state.params.slice();all[state.selectedFx]=merged;state.params=all;
+    if(pfx===state.selectedFx)state._reading=false;   // fresh data for the selected fx has landed
+    render();
+    state._pollFails=0;
+    const dt=Math.round(performance.now()-t0);
+    if(manual)flash("poll ok · "+dt+"ms");
+  }catch(e){
+    if(manual)flash("poll: "+e.message);
+    // Board wedged / bridge died but the socket is still open: RPCs keep erroring.
+    // Count the streak so we stop pretending we're live and go to a clear state.
+    state._pollFails=(state._pollFails||0)+1;
+    if(state.mode==="live"&&state._pollFails>=8)window.dispatchEvent(new CustomEvent("serial-disconnect"));
+  }finally{state.pollBusy=false;}
+}
+
+/* =========================================================================
+   8. Wiring + boot
+   ========================================================================= */
+function setMode(mode){
+  state.mode=mode;
+  const pill=$("#statusPill"),txt=$("#statusText");
+  pill.className="status-pill"+(mode==="live"?" live":mode==="demo"?" demo":" err");
+  txt.textContent=mode==="live"?(state.backend.mock?"Simulated — not board":"Connected"):mode==="demo"?"Demo":"Disconnected";
+  $("#connectBtn").textContent=mode==="live"?"Disconnect":"Connect board";
+}
+function boot(){
+  buildChain();buildParams();buildCatalog();
+  setMode(state.mode);
+  render();
+  window.addEventListener("resize",()=>drawRoutes());
+  // poll cadence
+  setInterval(()=>{if(state.mode!=="disconnected"&&!state._fwUpdating&&!state._presetFileBusy)void poll(false);},80);
+  // demo evolution handled inside poll via backend.tick()
+}
+async function connectBoard(){
+  if(state.mode==="live"){ // disconnect
+    try{await state.backend.disconnect();}catch(e){}
+    startDemo();return;
+  }
+  const sb=new WsBackend();
+  if(!sb.supported){flash("WebSocket bridge unavailable — start web\\server.py");return;}
+  $("#connectBtn").disabled=true;$("#statusText").textContent="Connecting…";
+  try{
+    const catalog=await sb.connect();
+    state.backend=sb;state.catalog=catalog.length?catalog:CATALOG;
+    buildCatalog();
+    state.mode="live";setMode("live");
+    state.info=await sb.getInfo().catch(()=>({build:"—",release:"—"}));
+    flash((sb.mock?"connected to simulator — board unchanged":"connected to board")+" · "+catalog.length+" effects");
+    void poll(true);
+  }catch(e){
+    flash("connect failed: "+e.message);
+    try{await sb.disconnect();}catch(_){}   // drop any half-open socket (no leaked WS on retry)
+    if(state.mode!=="live"){                 // no board / no bridge: never pretend. red + keep retrying
+      setMode("disconnected");
+      state._autoReconnect=true;
+      scheduleReconnect();
+    }
+  }finally{$("#connectBtn").disabled=false;}
+}
+$("#connectBtn").addEventListener("click",connectBoard);
+function scheduleReconnect(){
+  clearTimeout(state._rcT);
+  state._rcT=setTimeout(async()=>{
+    if(state.mode==="live"||!state._autoReconnect)return;
+    try{await connectBoard();}catch(e){}
+    if(state.mode!=="live"&&state._autoReconnect)scheduleReconnect();
+  },1500);
+}
+function startDemo(){
+  state._autoReconnect=false;clearTimeout(state._rcT);
+  const d=new Demo();
+  state.backend=d;state.catalog=CATALOG;
+  state.preset={...d.preset};state.bypass=[...d.bypass];state.loops=d.loops;
+  state.params=d.params;state.cpu={...d.cpu};state.mem={...d.mem};state.info={...d.info};
+  state.mode="demo";setMode("demo");
+  buildCatalog();render();flash("demo mode");
+}
+$("#demoBtn").addEventListener("click",startDemo);
+$("#prevPreset").addEventListener("click",()=>onPreset(-1));
+$("#nextPreset").addEventListener("click",()=>onPreset(1));
+document.querySelectorAll("#modes .mode").forEach(m=>m.addEventListener("click",()=>onMode(+m.dataset.mode)));
+$("#saveBtn").addEventListener("click",onSave);
+$("#saveFileBtn").addEventListener("click",onExportPresetFile);
+$("#loadFileBtn").addEventListener("click",onChoosePresetFile);
+$("#presetFileInput").addEventListener("change",onRecallPresetFile);
+$("#backupLiveBtn").addEventListener("click",()=>onBackupAllPresets(true));
+$("#backupAllBtn").addEventListener("click",()=>onBackupAllPresets(false));
+$("#showBankBtn").addEventListener("click",onShowSavedBank);
+$("#bankCloseBtn").addEventListener("click",()=>$("#bankDialog").close());
+$("#restoreAllBtn").addEventListener("click",onChooseRestoreFile);
+$("#restoreFileInput").addEventListener("change",onRestoreAllPresets);
+$("#fwBtn").addEventListener("click",onFw);
+$("#pollBtn").addEventListener("click",onPoll);
+
+/* ---- guitar monitor (PC audio, run by the Python bridge) ---- */
+const MON={st:null,timer:null};
+function monAvailable(){return !!(state.backend&&typeof state.backend.monitorScan==="function");}
+async function monRefresh(){
+  if(!monAvailable()){$("#monStatus").textContent="Needs the Python bridge — use run_html_gui.bat.";return;}
+  let s;
+  try{s=await state.backend.monitorScan();}catch(e){$("#monStatus").textContent="scan: "+e.message;return;}
+  if(!s.available){$("#monStatus").textContent="bridge audio stack missing: "+(s.error||"sounddevice unavailable");return;}
+  const inSel=$("#monIn"),outSel=$("#monOut");
+  const pick=(sel,list,def,sab)=>{
+    sel.innerHTML="";
+    for(const d of list){
+      const o=document.createElement("option");
+      o.value=d.index;o.textContent=d.index+": "+d.name+" ["+d.channels+"ch "+d.rate+"Hz]";
+      sel.appendChild(o);
+    }
+    const want=(sab!=null&&list.some(d=>d.index===sab))?sab:def;
+    if(list.some(d=>d.index===want))sel.value=want;
+  };
+  pick(inSel,s.inputs,null,s.sab_input);
+  pick(outSel,s.outputs,s.default_output,null);
+  if(s.sab_input==null)$("#monStatus").textContent="No DSP USB audio input found — connect the board and Rescan.";
+  try{MON.st=await state.backend.monitorStatus();monPaint();}catch(e){}
+}
+function monPaint(){
+  const s=MON.st;if(!s)return;
+  $("#monToggleBtn").textContent=s.running?"Stop":"Start";
+  $("#monExcl").disabled=s.running;$("#monBlock").disabled=s.running;
+  $("#monIn").disabled=s.running;$("#monOut").disabled=s.running;
+  const lat=(s.latency_ms!=null)?" · lat≈"+s.latency_ms.toFixed(1)+" ms":"";
+  const gainP=Math.round(s.gain*100);
+  $("#monStatus").textContent=s.running
+    ?"RUNNING · "+s.mode+lat+" · xruns="+s.xruns+(s.muted?" · MUTED":"")
+    :"Not running.";
+  if(document.activeElement!==$("#monGain")){$("#monGain").value=gainP;}
+  $("#monGainVal").textContent=gainP+"%";
+  $("#monMute").checked=!!s.muted;
+  const p=Math.max(0,Math.min(1,s.peak));
+  const m=$("#monMeter");
+  m.style.width=(p*100).toFixed(0)+"%";
+  m.style.background=p>0.9?"#c03030":p>0.7?"#d4a017":"";
+}
+async function monToggle(){
+  if(!monAvailable())return;
+  try{
+    if(MON.st&&MON.st.running){MON.st=await state.backend.monitorStop();}
+    else{
+      MON.st=await state.backend.monitorStart({
+        in_dev:+$("#monIn").value,out_dev:+$("#monOut").value,
+        blocksize:+$("#monBlock").value,exclusive:$("#monExcl").checked});
+      if(MON.st.fallbacks&&MON.st.fallbacks.length)
+        flash("monitor: exclusive mode unavailable, landed on a fallback");
+    }
+    monPaint();
+  }catch(e){$("#monStatus").textContent="monitor: "+e.message;}
+}
+function monTick(){
+  if(!monAvailable()||!$("#monDialog").open)return;
+  state.backend.monitorStatus().then(s=>{MON.st=s;monPaint();}).catch(()=>{});
+}
+$("#monBtn").addEventListener("click",()=>{
+  $("#monDialog").showModal();
+  monRefresh();
+  clearInterval(MON.timer);MON.timer=setInterval(monTick,200);
+});
+$("#monCloseBtn").addEventListener("click",()=>{$("#monDialog").close();clearInterval(MON.timer);});
+$("#monScanBtn").addEventListener("click",monRefresh);
+$("#monToggleBtn").addEventListener("click",monToggle);
+$("#monGain").addEventListener("input",()=>{$("#monGainVal").textContent=$("#monGain").value+"%";});
+$("#monGain").addEventListener("change",()=>{monAvailable()&&state.backend.monitorSet({gain:+$("#monGain").value/100});});
+$("#monMute").addEventListener("change",()=>{monAvailable()&&state.backend.monitorSet({muted:$("#monMute").checked});});
+window.addEventListener("serial-disconnect",()=>{
+  if(state.mode==="demo")return;            // user is intentionally in demo; ignore a stray close
+  state.mode="disconnected";setMode("disconnected");
+  state._autoReconnect=true;flash("board connection lost — retrying");
+  scheduleReconnect();
+});
+
+boot();
+if(WsBackend.supported()){/* bridge available */}
+else{document.title+=" · (demo — live needs a browser with WebSocket)";}
+/* auto-connect when the Python bridge is up; skip with ?nodev (demo only) */
+if(!/[?&]nodev\b/.test(location.search)){
+  const tryAuto=()=>{if(state.mode!=="live")connectBoard();};
+  window.addEventListener("load",()=>setTimeout(tryAuto,0));
+  setTimeout(tryAuto,800);
+  setTimeout(tryAuto,3000);
+}
+</script>
+</body>
+</html>

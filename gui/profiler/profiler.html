@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SABv3 Pedal Profiler</title>
+<style>
+:root{color-scheme:dark;--panel:#20272f;--border:#46525e;--ink:#eef3f6;--accent:#69e0c5}body{background:#12171c;color:var(--ink);font:15px system-ui;margin:0}main{max-width:970px;margin:auto;padding:22px}a{color:var(--accent)}h1{margin-top:8px}section{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:15px;margin:12px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:12px}label:not(.check){display:flex;flex-direction:column;gap:4px}button,input,select{font:inherit;padding:6px;border:1px solid var(--border);border-radius:4px;background:#151b21;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}small{color:#c3d1db}#prompt{color:var(--accent);white-space:pre-wrap}#status{white-space:pre-wrap}canvas{width:100%;height:215px;background:#151b21}audio{max-width:100%}
+</style>
+<style>
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}.fields input,.fields select{width:100%;box-sizing:border-box}.fields label{min-width:0}fieldset{min-width:0;margin:14px 0;padding:12px;border:1px solid var(--border);border-radius:6px}legend{font-weight:600}.preview{display:block;margin-top:8px;color:#c3d1db;overflow-wrap:anywhere}#matrixPreview{height:auto;display:block;width:100%;border-radius:4px}#matrixPreview[hidden]{display:none}#planCount{color:var(--accent);font-weight:600}#planCount:empty{display:none}
+</style>
+<style>label small{color:#b5c5d0}#recordMatrix{height:auto;display:block;border-radius:4px}#matrixLegend{display:flex;flex-wrap:wrap;gap:14px}#matrixLegend i{display:inline-block;width:.65em;height:.65em;border-radius:100%;margin-right:.35em;background:var(--dot)}.captureLines{white-space:pre-line;line-height:1.55}#captureBar{width:100%;accent-color:var(--accent)}</style>
+<main><a href="/">← Multieffect controls</a><h1>Pedal profiler</h1><p>96 kHz / 64 frames · SAB OUT1 → pedal → IN2</p>
+<section><h2>1. Set up</h2><div class="grid">
+<label>Pedal name<input id="pedal" value="Pedal" maxlength="80"></label><label>Mode<select id="mode"><option value="fixed">Fixed sound</option><option value="one">Sweep one knob</option><option value="all">All knob combinations</option><option value="loopback">Direct loopback calibration</option></select></label>
+<label>Knob names (comma separated)<input id="knobs" value="Gain,Tone,Level"></label><label>Fixed positions (%)<input id="fixed" value="50,50,50"></label>
+<label>Knob to sweep (1-based)<input id="swept" type="number" min="1" value="1"></label><label>Positions per swept knob<select id="positionCount"></select></label>
+<label>Sweep minimum (%)<input id="potMin" type="number" min="0" max="99" value="0"><small>Raise this if zero mutes the pedal.</small></label>
+<label>Sweep maximum (%)<input id="potMax" type="number" min="1" max="100" value="100"><small>Applies to all swept knobs.</small></label>
+<label>Excitation seconds<input id="duration" type="number" min=".2" max="1.8" step=".1" value=".6"></label><label>Tail seconds<input id="tail" type="number" min=".1" step=".1" value=".3"></label>
+
+</div>
+<small id="positionPreview" class="preview"></small>
+<fieldset><legend>Drive levels (dBFS)</legend><div class="fields">
+<label>Minimum<input id="driveMin" type="number" min="-80" max="-6.1" step="any" value="-36"></label>
+<label>Maximum<input id="driveMax" type="number" min="-80" max="-6.1" step="any" value="-12"></label>
+<label>Level count<input id="driveCount" type="number" min="1" max="32" value="3"></label></div>
+<small id="drivePreview" class="preview"></small></fieldset>
+<fieldset><legend>Frequency range (Hz)</legend><div class="fields">
+<label>Minimum<input id="frequencyMin" type="number" min="20" max="20000" step="any" value="20"></label>
+<label>Maximum<input id="frequencyMax" type="number" min="20" max="20000" step="any" value="20000"></label></div>
+<div id="bodeSettings" hidden><div class="fields">
+<label>Loopback response spacing<select id="bodeSpacing"><option value="log">Logarithmic (points per octave)</option><option value="hz">Linear (Hz per step)</option></select></label>
+<label><span id="bodeStepLabel">Points per octave</span><input id="bodeStep" type="number" min="1" max="240" step="1" value="48"><small id="bodeLimit">1–240 points per octave</small></label></div>
+<small class="preview">Analyzes the continuous sweep at the requested spacing. The report keeps only distinct FFT bins with sufficient excitation. Use a longer sweep for finer low-frequency detail.</small></div></fieldset>
+<fieldset><legend>Measurement matrix</legend>
+<p>Optional stepped tones: each dot is one recorded tone at a specific frequency and drive level. The matrix measures gain, phase and harmonics. Decaying tones are also recorded at the quietest and loudest levels to help assess sustain.</p>
+<div class="fields"><label>Method<select id="detail"><option value="">Original suite only</option><option>Quick</option><option>Standard</option><option>Detailed</option><option>Precision</option><option>Custom</option></select></label>
+<label>Tone steps per octave<input id="octaveSteps" type="number" min="1" max="1000" value="2"></label>
+<label>Seconds per tone<input id="toneSeconds" type="number" min=".1" max="1.2" step="any" value=".25"></label></div>
+<small id="matrixDescription" class="preview"></small><p id="planCount" class="captureLines" aria-live="polite"></p>
+<canvas id="matrixPreview" width="880" height="195" role="img" aria-label="Planned tone measurements by frequency and drive level" hidden></canvas>
+</fieldset>
+<p><label class="check"><input type="checkbox" id="simulated" checked> Demo (no USB audio)</label></p>
+<div class="actions"><button id="start">Create session</button></div></section>
+<section><h2>2. Record</h2><p id="prompt">Create or resume a session.</p><label class="check"><input id="confirmed" type="checkbox"> Cabling and knob settings checked; monitors muted</label>
+<div class="actions"><button id="record" disabled>Record this setting</button><button id="cancel" disabled>Cancel current operation</button></div><p id="status" role="status" aria-live="polite"></p>
+<div id="captureProgress" hidden><label>Session capture progress<progress id="captureBar" value="0" max="1"></progress></label><p id="captureDetails" class="captureLines"></p></div>
+<div id="matrixProgress" hidden><p id="matrixStatus" class="captureLines"></p><canvas id="recordMatrix" width="880" height="195" role="img"></canvas><small id="matrixLegend"><span><i style="--dot:#667580"></i>Pending</span><span><i style="--dot:#ffcc66"></i>Recording</span><span><i style="--dot:#69e0c5"></i>Saved</span><span><i style="--dot:#ff8790"></i>Saved with clipping or silence warning</span></small></div></section>
+<section><h2>3. Inspect and build</h2><p>Choose an existing session to generate Capture without recording again.</p>
+<div class="fields"><label>Recorded session<select id="saved"><option value="">Choose…</option></select></label>
+<label>Saved loopback<select id="calibration"><option value="">Use session calibration</option></select></label></div>
+<div class="actions"><button id="resume">Open recorded session</button><button id="browseSession">Browse for session…</button><button id="browseLoopback">Browse for loopback…</button><button id="reloadSessions">Refresh list</button></div>
+<fieldset id="loopbackPlot" hidden><legend>Loopback Bode plot</legend>
+<p id="loopbackInfo" role="status"></p><label>Recorded sweep<select id="loopbackSweep"></select></label>
+<button id="downloadLoopback" type="button" disabled>Download response JSON</button>
+<p><canvas id="loopbackMagnitude" width="880" height="220" role="img" aria-label="Loopback magnitude in dB versus frequency"></canvas></p>
+<p><canvas id="loopbackPhase" width="880" height="220" role="img" aria-label="Loopback phase in degrees versus frequency"></canvas></p>
+<small>Combined OUT1 → IN2 response. Phase is wrapped to ±180° after removing the measured whole-sample delay. Only saved analysis points are plotted.</small>
+</fieldset>
+<p id="buildHint" class="preview" aria-live="polite"></p><p id="summary"></p><div class="actions"><select id="takes" aria-label="Recording"></select><select id="channel" aria-label="Playback channel"><option value="return">Pedal return</option><option value="input">Clean excitation</option></select><a id="wave" hidden>Download paired WAV</a><a id="manifest" hidden>Session JSON</a></div><p><audio id="listen" controls hidden></audio></p>
+<div class="actions"><button id="report" disabled>Show measurement report</button><button id="build" disabled>Generate Capture firmware</button><select id="fit" aria-label="Model fitting method"><option value="baseline">Original training</option><option value="staged">Staged fit (fixed sound)</option><option value="balanced">Experimental balanced loss</option></select><a id="firmware" hidden>Download DSP image (not flashed)</a><a id="comparison" hidden>Download PC comparison WAV</a></div><p id="metrics"></p><canvas id="plot" hidden aria-label="Measured matrix gain"></canvas></section>
+<section id="tracking" hidden><h2>Capture tracking results</h2>
+<p id="trackingSummary" role="status"></p><p>Waveform error is the RMS difference divided by the RMS pedal return. Lower is better; 1% is the target. These scores compare against saved recordings on the PC, not audio measured from the flashed SAB.</p>
+<div id="trackingTable" style="overflow-x:auto"></div>
+<div id="trackingAudio" hidden><h3>Listen to the saved validation take</h3><select id="listenSetting" aria-label="Compare knob setting" hidden></select><div class="grid"><div>Recorded pedal<audio id="trackingPedal" controls preload="none"></audio></div><div>Generated model<audio id="trackingModel" controls preload="none"></audio></div></div><small>No level matching applied. Scores cover measured settings, not interpolated positions.</small></div>
+<p><a id="trackingText" download="result.txt">Download result.txt</a> · <a id="trackingDownload">Download validation report (JSON)</a></p></section>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id);let current=null,timer=null;
+const values=(id,fn)=>$(id).value.split(',').map(s=>s.trim()).filter(Boolean).map(fn);
+function option(v,label=v){const el=document.createElement('option');el.value=v;el.textContent=label;return el;}
+const presets={Quick:1,Standard:2,Detailed:5,Precision:10};
+const number=id=>$(id).valueAsNumber;
+const format=n=>Number(n.toFixed(2)).toString();
+for(let n=2;n<=21;n++)$('positionCount').append(option(n));
+$('positionCount').value='3';
+for(const [id,limit] of Object.entries({knobs:'Up to 12 knobs',fixed:'0–100% per knob',swept:'1–number of knobs',positionCount:'2–21 positions',duration:'0.2–1.8 s',tail:'At least 0.1 s · 2 s total including excitation and 0.1 s pre-roll',driveMin:'−80 to −6.1 dBFS',driveMax:'−80 to −6.1 dBFS',driveCount:'1–32 levels',frequencyMin:'20–20,000 Hz',frequencyMax:'20–20,000 Hz',octaveSteps:'1–1,000 steps',toneSeconds:'0.1–1.2 s'})){
+  const hint=document.createElement('small');hint.id=id+'Limit';hint.textContent=limit;$(id).after(hint);$(id).setAttribute('aria-describedby',hint.id);
+}
+function measurementPlan(){
+  const mode=$('mode').value, fixed=values('fixed',Number), knobs=values('knobs',String), swept=number('swept')-1;
+  const positions=Number($('positionCount').value);
+  const adjustable=mode==='one'||mode==='all';
+  const lo=adjustable?number('potMin'):0, hi=adjustable?number('potMax'):100;
+  if(!Number.isInteger(lo)||!Number.isInteger(hi)||lo<0||hi>100||hi-lo<positions-1)throw Error('Use whole percentages from 0 to 100 and leave room for every position.');
+  const grid=Array.from({length:positions},(_,i)=>Math.round(lo+i*(hi-lo)/(positions-1)));
+  const settings=mode==='all'?positions**knobs.length:mode==='one'?positions:1;
+  const n=number('driveCount'), min=number('driveMin'), max=number('driveMax');
+  if(mode!=='loopback'&&!(Number.isInteger(n)&&n>=1&&n<=32&&min>=-80&&min<=-6.1&&(n===1||(max<=-6.1&&min<max))))throw Error('Use 1–32 levels between −80 and −6.1 dBFS, with max above min for multiple levels.');
+  const levels=mode==='loopback'?[-36,-24,-12]:Array.from({length:n},(_,i)=>i===0?min:i===n-1?max:min+(max-min)*i/(n-1));
+  const low=number('frequencyMin'), high=number('frequencyMax');
+  if(!(20<=low&&low<high&&high<=20000))throw Error('Use a minimum below the maximum, within 20–20,000 Hz.');
+  const name=mode==='loopback'?'':$('detail').value, steps=number('octaveSteps'), seconds=number('toneSeconds');
+  const detail=name?{name,steps_per_octave:steps,seconds}:null;
+  if(name&&!(Number.isInteger(steps)&&steps>=1&&steps<=1000&&seconds>=.1&&seconds<=1.2))throw Error('Use 1–1,000 steps per octave and 0.1–1.2 seconds per tone.');
+  const frequencies=name?Array.from({length:Math.ceil(steps*Math.log2(high/low))},(_,i)=>low*2**(i/steps)).filter(f=>f<high*(1-1e-12)).concat(high):[];
+  const spacing=$('bodeSpacing').value, resolution=number('bodeStep');
+  if(mode==='loopback'&&!(resolution>=1&&(spacing==='log'?Number.isInteger(resolution)&&resolution<=240:resolution<=1000)))throw Error('Use 1–240 points per octave or a 1–1,000 Hz step.');
+  const bode=mode==='loopback'?{mode:spacing,step:resolution}:null;
+  return {mode,fixed,knobs,swept,grid,settings,levels,band:[low,high],detail,frequencies,bode};
+}
+function preview(){
+  const mode=$('mode').value, loop=mode==='loopback', method=$('detail').value;
+  $('bodeSettings').hidden=!loop;
+  $('positionCount').disabled=mode!=='one'&&mode!=='all';$('swept').disabled=mode!=='one';
+  $('potMin').disabled=$('potMax').disabled=$('positionCount').disabled;
+  for(const id of ['driveMin','driveMax','driveCount','detail'])$(id).disabled=loop;
+  $('driveMax').disabled=loop||number('driveCount')===1;
+  $('octaveSteps').disabled=loop||method!=='Custom';$('toneSeconds').disabled=loop||method!=='Custom';
+  $('matrixDescription').textContent=loop?'Loopback uses two continuous sweeps at each of its three calibration levels.':!method?'Uses the original sweep, noise, multitone and burst tests without extra stepped tones. Frequency density only applies to the stepped matrix.':`${method==='Custom'?'Set your own tone density and duration.':`${method}: ${presets[method]} ${presets[method]===1?'step':'steps'} per octave.`} Frequencies are spaced by octave and include both endpoints. Low tones can run longer to fit enough cycles.`;
+  const c=$('matrixPreview');c.hidden=true;$('planCount').textContent='';
+  try{
+    const p=measurementPlan(),levels=p.levels,f=p.frequencies;
+    $('positionPreview').textContent=loop?'No pedal knobs in loopback mode.':mode==='fixed'?'Fixed sound: one knob setting, no sweep.':`Swept positions: ${p.grid.map(v=>v+'%').join(' / ')} · ${p.settings.toLocaleString()} knob settings${p.settings>1024?' (limit: 1,024)':''}`;
+    $('drivePreview').textContent=`${levels.map(format).join(' / ')} dBFS${levels.length===1&&!loop?' · uses the minimum only':' · evenly spaced in dB (equal voltage ratios)'}`;
+    if(!f.length)return;
+    const cells=f.length*levels.length;
+    const decays=[82,110,196,330,440,660,1000,2000,4000,8000].filter(v=>v>=p.band[0]&&v<=p.band[1]).length*(levels.length>1?2:1);
+    const total=(cells+decays+8*levels.length)*p.settings;
+    const toneTime=f.reduce((sum,hz)=>sum+Math.max(p.detail.seconds,5/hz),0)*levels.length;
+    $('planCount').textContent=[`Frequencies: ${f.length}`,`Drive levels: ${levels.length}`,`Stepped tones per setting: ${cells.toLocaleString()}`,`Tone measurement per setting: ${timeText(toneTime)} (before settling and USB)`,`Decay probes per setting: ${decays}`,`Total takes: ${total.toLocaleString()}${total>12000?' (limit: 12,000)':''}`].join('\n');
+    if(total>12000)return;
+    c.hidden=false;drawMatrix(c,levels.flatMap(db=>f.map(v=>[0,db,v])));
+    c.setAttribute('aria-label',`Planned measurement matrix with ${f.length} frequencies and ${levels.length} drive levels, ${cells} points.`);
+  }catch(e){$('positionPreview').textContent='';$('drivePreview').textContent='';$('planCount').textContent=e.message;}
+}
+function drawMatrix(c,points,states){
+    const levels=[...new Set(points.map(p=>p[1]))].sort((a,b)=>a-b),f=[...new Set(points.map(p=>p[2]))].sort((a,b)=>a-b);
+    const g=c.getContext('2d'),lo=f[0],hi=f.at(-1),l=64,r=c.width-20,t=19,b=c.height-44;
+    const x=v=>hi===lo?(l+r)/2:l+(r-l)*Math.log2(v/lo)/Math.log2(hi/lo);
+    const y=v=>levels.length===1?(t+b)/2:b-(b-t)*(v-levels[0])/(levels.at(-1)-levels[0]);
+    g.clearRect(0,0,c.width,c.height);g.font='13px system-ui';g.textAlign='left';g.fillStyle='#c3d1db';g.fillText('dBFS',8,14);
+    levels.forEach((v,i)=>{g.strokeStyle='#364550';g.beginPath();g.moveTo(l,y(v));g.lineTo(r,y(v));g.stroke();if(i===0||i===levels.length-1||levels.length<=6)g.fillText(format(v),10,y(v)+4);});
+    const colors={saved:'#69e0c5',pending:'#667580',active:'#ffcc66',warning:'#ff8790'};
+    points.forEach(([,db,v],i)=>{if(states?.[i]==='active')return;g.fillStyle=colors[states?.[i]||'saved'];g.beginPath();g.arc(x(v),y(db),f.length>70||levels.length>16?1.6:2.6,0,Math.PI*2);g.fill();});
+    const active=states?.indexOf('active')??-1;if(active>=0){const [,db,v]=points[active];g.strokeStyle=colors.active;g.lineWidth=2;g.beginPath();g.arc(x(v),y(db),5,0,Math.PI*2);g.stroke();g.lineWidth=1;}
+    const ticks=[lo];for(let v=lo*2;v<hi;v*=2)if(x(v)<r-55&&x(v)-x(ticks.at(-1))>=55)ticks.push(v);if(hi>lo)ticks.push(hi);
+    g.fillStyle='#c3d1db';ticks.forEach((v,i)=>{g.textAlign=i===0?'left':i===ticks.length-1?'right':'center';g.fillText(v>=1000?`${format(v/1000)}k`:format(v),x(v),b+17);});
+    g.textAlign='center';g.fillText('Frequency (Hz) · logarithmic scale',(l+r)/2,b+36);
+}
+function timeText(seconds){
+  const s=Math.max(0,Math.ceil(seconds)),h=Math.floor(s/3600),m=Math.floor(s%3600/60);
+  return [h?`${h}h`:'',m?`${m}m`:'',`${s%60}s`].filter(Boolean).join(' ');
+}
+function showCaptureProgress(j){
+  const p=j.progress;$('captureProgress').hidden=!p?.total;if(!p?.total)return;
+  const bar=$('captureBar');bar.max=p.total;bar.value=p.total-p.remaining;
+  const rows=[`Steps saved: ${bar.value} of ${p.total}`,`Steps remaining in session: ${p.remaining}`];
+  if(p.remaining){
+    rows.push(`Steps remaining at setting ${j.setting} of ${j.settings}: ${p.setting_remaining} of ${p.setting_total}`);
+    if(p.active_take!==null)rows.push(`Current step at this setting: ${p.active_take} of ${p.setting_total}`);
+  }
+  if(j.status==='record'&&j.busy){
+    if(Number.isFinite(p.remaining_seconds)){
+      const time=timeText(p.remaining_seconds),clock=new Date(Date.now()+p.remaining_seconds*1000).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hour12:false});
+      rows.push(`Time remaining for this setting: ${time} (estimated)`);
+      rows.push(`Capture done by: ${clock} (${time})${p.remaining>p.setting_remaining?' · current knob setting':''}`);
+    }else rows.push('Time remaining: estimating from the first recorded take…');
+  }else if(p.remaining) rows.push('Time remaining: available once recording starts.');
+  else rows.push(p.finished_at?`Capture completed at: ${new Date(p.finished_at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hour12:false})}`:'Capture complete.');
+  $('captureDetails').textContent=rows.join('\n');
+}
+function showMatrix(j){
+  const m=j.matrix;$('matrixProgress').hidden=!m;if(!m)return;
+  drawMatrix($('recordMatrix'),m.points,m.states);
+  const done=m.states.filter(s=>s==='saved'||s==='warning').length,warnings=m.states.filter(s=>s==='warning').length,active=m.states.indexOf('active');
+  const text=[`Measurement matrix · setting ${m.setting} of ${j.settings}`,`Stepped tones saved: ${done} of ${m.points.length}${warnings?` (${warnings} with warnings)`:''}`,`Stepped tones remaining: ${m.points.length-done}`,...(active>=0?[`Recording: ${format(m.points[active][2])} Hz at ${format(m.points[active][1])} dBFS`]:[])].join('\n');
+  $('matrixStatus').textContent=text;$('recordMatrix').setAttribute('aria-label',text);
+}
+$('detail').addEventListener('change',()=>{const n=presets[$('detail').value];if(n){$('octaveSteps').value=n;$('toneSeconds').value='.25';}preview();});
+$('bodeSpacing').onchange=()=>{const log=$('bodeSpacing').value==='log';$('bodeStepLabel').textContent=log?'Points per octave':'Frequency step (Hz)';$('bodeStep').max=log?240:1000;$('bodeStep').step=log?'1':'any';$('bodeStep').value=log?48:10;$('bodeLimit').textContent=log?'1–240 points per octave':'1–1,000 Hz per step';preview();};
+$('bodeStep').oninput=preview;
+for(const id of ['mode','knobs','positionCount','potMin','potMax','driveMin','driveMax','driveCount','frequencyMin','frequencyMax','octaveSteps','toneSeconds'])$(id).addEventListener('input',preview);
+async function request(path,data){const r=await fetch('/api/profiler'+path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error(await r.text());return r.json();}
+async function list(){const rows=await request('/sessions');for(const id of ['saved','calibration']){const el=$(id),v=el.value;el.replaceChildren(option('',id==='saved'?'Choose…':'Use session calibration'));for(const r of rows)if(id==='saved'||r.loopback)el.append(option(r.id,`${r.simulated?'[Demo] ':''}${r.loopback?'Loopback':r.pedal} · ${r.name} · ${r.takes} takes`));el.value=Array.from(el.options).some(x=>x.value===v)?v:'';}}
+function buildState(){void showLoopback();const j=current;if(!j)return;const ready=j.point===null&&j.mode!=='loopback';const needsCal=!(j.calibration?.valid||$('calibration').value);$('build').disabled=j.busy||!ready||needsCal;$('fit').disabled=$('fitEpochs').disabled=$('fitBudget').disabled=j.busy;$('buildHint').textContent=j.busy?j.message:!ready?(j.legacy?'This recorded session cannot be built unless all positions are complete.':'Open a completed pedal session to build Capture.'):needsCal?'Choose the saved loopback that matches this recording.':'Ready to generate Capture from the recorded WAVs. No hardware connection is needed.';}
+let loopbackKey=null, loopbackData=null, loopbackRows=[];
+async function showLoopback(){
+  const id=$('calibration').value, embedded=current?.calibration;
+  const key=id?`saved:${id}`:embedded?`session:${current.id}:${embedded.takes?.length??0}`:'';
+  if(key===loopbackKey)return;
+  loopbackKey=key;loopbackData=null;$('downloadLoopback').disabled=true;$('loopbackPlot').hidden=!key;if(!key)return;
+  $('loopbackInfo').textContent='Loading loopback response…';$('loopbackSweep').replaceChildren();
+  for(const name of ['loopbackMagnitude','loopbackPhase'])$(name).hidden=true;
+  try{
+    const cal=id?await request('/loopback/'+encodeURIComponent(id)):embedded;
+    if(loopbackKey!==key)return;
+    loopbackData=cal;
+    $('downloadLoopback').disabled=false;
+    loopbackRows=(cal.takes||[]).map(t=>{
+      const r=t.response||{},f=r.frequency_hz||[],a=r.magnitude_db||[],p=r.phase_deg||[];
+      return {t,points:f.map((hz,i)=>[hz,a[i],p[i]]).filter(v=>v[0]>0&&v.every(Number.isFinite)).sort((x,y)=>x[0]-y[0])};
+    }).filter(row=>row.points.length>1);
+    $('loopbackSweep').replaceChildren(...loopbackRows.map(({t},i)=>option(i,`${t.drive_dbfs} dBFS · ${t.file}${t.valid===false?' (rejected)':''}`)));
+    const preferred=loopbackRows.findIndex(({t})=>t.valid!==false&&t.drive_dbfs===cal.tested_limit_dbfs);
+    if(preferred>=0)$('loopbackSweep').selectedIndex=preferred;
+    $('loopbackSweep').disabled=!loopbackRows.length;
+    paintLoopback();
+  }catch(e){if(loopbackKey===key){$('loopbackInfo').textContent=e.message;loopbackKey=null;}}
+}
+function paintLoopback(){
+  const row=loopbackRows[$('loopbackSweep').selectedIndex], cal=loopbackData;
+  if(!row||!cal){$('loopbackInfo').textContent='This calibration has no saved frequency-response points.';return;}
+  const {t,points}=row,lo=points[0][0],hi=points.at(-1)[0];
+  $('loopbackInfo').textContent=[cal.simulated?'Demo data':null,cal.valid?'Valid calibration':'Rejected calibration',`${points.length} points · ${format(lo)}–${format(hi)} Hz`,cal.bode?(cal.bode.mode==='hz'?`Requested step: ${cal.bode.step} Hz`:`Requested density: ${cal.bode.step} points/octave`):null,Number.isFinite(t.response?.fft_bin_hz)?`FFT bin spacing: ${format(t.response.fft_bin_hz)} Hz`:null,Number.isFinite(t.lag_samples)?`Delay removed: ${t.lag_samples} samples`:null,t.valid===false?'Selected sweep was rejected':null].filter(Boolean).join(' · ');
+  for(const [id,index,label] of [['loopbackMagnitude',1,'Magnitude (dB)'],['loopbackPhase',2,'Phase (°)']]){
+    const c=$(id);c.hidden=false;const g=c.getContext('2d'),left=64,right=c.width-20,top=28,bottom=c.height-40;
+    const values=points.map(p=>p[index]),min=Math.min(...values),max=Math.max(...values);
+    const step=index===2?90:Math.max(1,Math.ceil((max-min)/4));
+    const low=index===2?-180:Math.floor((min-0.01)/step)*step,high=index===2?180:Math.ceil((max+0.01)/step)*step;
+    const x=hz=>hi===lo?(left+right)/2:left+(right-left)*Math.log(hz/lo)/Math.log(hi/lo),y=v=>bottom-(v-low)/(high-low)*(bottom-top);
+    g.clearRect(0,0,c.width,c.height);g.font='13px system-ui';g.fillStyle='#c3d1db';g.textAlign='left';g.fillText(label,8,17);
+    for(let v=low;v<=high;v+=step){g.strokeStyle='#364550';g.beginPath();g.moveTo(left,y(v));g.lineTo(right,y(v));g.stroke();g.textAlign='right';g.fillText(format(v),left-8,y(v)+4);}
+    let previous=left-60;
+    for(const hz of [lo,50,100,200,500,1000,2000,5000,10000,hi].filter((hz,i,a)=>hz>=lo&&hz<=hi&&a.indexOf(hz)===i)){
+      const xx=x(hz);if(hz!==hi&&(xx-previous<55||(hz!==lo&&right-xx<55)))continue;previous=xx;
+      g.strokeStyle='#364550';g.beginPath();g.moveTo(xx,top);g.lineTo(xx,bottom);g.stroke();g.textAlign=hz===lo?'left':hz===hi?'right':'center';g.fillText(format(hz>=1000?hz/1000:hz)+(hz>=1000?'k':''),xx,bottom+17);
+    }
+    g.textAlign='center';g.fillText('Frequency (Hz) · log scale',(left+right)/2,bottom+34);
+    g.strokeStyle=index===1?'#69e0c5':'#ffcc66';g.lineWidth=2;g.beginPath();
+    points.forEach((v,i)=>{if(!i||(index===2&&Math.abs(v[index]-points[i-1][index])>180))g.moveTo(x(v[0]),y(v[index]));else g.lineTo(x(v[0]),y(v[index]));});g.stroke();g.lineWidth=1;
+  }
+}
+$('loopbackSweep').onchange=paintLoopback;
+$('downloadLoopback').onclick=()=>{
+  if(!loopbackData)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(loopbackData,null,2)],{type:'application/json'}));
+  const a=document.createElement('a');a.href=url;a.download='loopback-response.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+function show(j){const before=current;current=j;const link='/api/profiler/'+j.id+'/take/';$('prompt').textContent=j.point===null?'Session complete':j.mode==='loopback'?'Connect OUT1 directly to IN2 (no pedal).':`Setting ${j.setting} of ${j.settings}: `+j.knobs.map((k,i)=>`${k} ${j.point[i]}%`).join(' · ');if(!before||before.id!==j.id||before.setting!==j.setting||JSON.stringify(before.point)!==JSON.stringify(j.point))$('confirmed').checked=false;
+$('status').textContent=j.message;$('summary').textContent=`${j.simulated?'DEMO · ':''}${j.takes} saved recordings · ${j.name}`+(j.calibration?` · loopback ${j.calibration.lag_samples} samples${j.calibration.valid?'':' (rejected)'}`:'');$('record').disabled=j.busy||j.point===null||j.legacy;$('cancel').disabled=!j.busy;buildState();$('report').disabled=!j.takes;$('start').disabled=j.busy;$('resume').disabled=j.busy;$('saved').disabled=j.busy;
+const keep=$('takes').value;if(!before||before.id!==j.id||before.takes!==j.takes){$('takes').replaceChildren(...j.files.map(f=>option(f)));if(j.files.includes(keep))$('takes').value=keep;take();}$('manifest').href=link+'session.json';$('manifest').hidden=false;$('firmware').hidden=$('comparison').hidden=!j.build;$('firmware').href=link+'sabv3_APP.bin';$('comparison').href=link+'validation.wav';clearTimeout(timer);if(j.busy)timer=setTimeout(act(refresh),400);}
+const renderSession=show;
+function showTrainingProgress(p){
+  $('trainingProgress').hidden=!p;if(!p)return;
+  const bar=$('trainingBar'),rows=[];
+  if(p.setting)rows.push(`Knob setting ${p.setting} of ${p.settings}`);
+  if(p.total>0){
+    bar.max=p.total;bar.value=p.done;
+    if(p.phase==='staged')rows.push(`${p.done} of ${p.total} fitting stages complete`,p.label);
+    else {
+      rows.push(`${p.done} of ${p.total} training steps complete`);
+      if(p.epochs)rows.push(`${Math.floor(p.done/p.batches)} of ${p.epochs} epochs complete`);
+      if(p.done===p.total)rows.push('Checking and exporting model…');
+    }
+  }else{
+    bar.removeAttribute('value');
+    rows.push(p.phase==='linking'?'Training finished. Building DSP firmware…':p.phase==='training'?'Exporting muted setting…':'Preparing training recordings…');
+  }
+  $('trainingDetails').textContent=rows.join('\n');
+}
+show=function(j){
+  if(current?.id!==j.id){
+    const fixed=j.mode==='fixed';
+    const adjustable=['one','all'].includes(j.mode)&&j.settings>1;
+    for(const option of $('fit').options){
+      if(option.value==='staged'||option.value==='auto_drive')option.disabled=!fixed;
+      if(option.value==='feedback3')option.disabled=!fixed&&!adjustable;
+    }
+    $('fit').value=fixed?'auto_drive':adjustable?'feedback3':'baseline';
+    $('feedbackHelp').textContent=adjustable?'Optimized overdrive · Fits every measured position. Only swept knobs become controls. Use a complete grid with audible returns, including at the lowest volume. Requires Visual Studio C++ x64 tools.':'Fixed overdrive · Fits your recordings from a TS808 starting point. Requires Visual Studio C++ x64 tools.';
+    $('fit').onchange();
+  }
+  renderSession(j);showCaptureProgress(j);showMatrix(j);showTrainingProgress(j.training_progress);$('comparison').hidden=!j.comparison;void showTracking(j);
+};
+function take(){const f=$('takes').value;$('wave').hidden=$('listen').hidden=!f;if(f&&current){const url='/api/profiler/'+current.id+'/take/'+f;$('wave').href=url;$('listen').src=url+'?channel='+$('channel').value;}}
+const pct=v=>Number.isFinite(v)?`${(100*v).toFixed(2)}%`:'—';
+let trackingKey='';
+async function showTracking(j){
+  const key=j.build?`${j.id}/${j.build}`:'';if(key===trackingKey)return;trackingKey=key;
+  $('tracking').hidden=!key;$('trackingTable').replaceChildren();$('trackingAudio').hidden=true;
+  for(const id of ['trackingPedal','trackingModel']){$(id).removeAttribute('src');$(id).load();}
+  if(!key)return;
+  const base='/api/profiler/'+j.id+'/take/';$('trackingSummary').textContent='Loading validation report…';$('trackingDownload').hidden=$('trackingText').hidden=true;
+  try{
+    const r=await fetch(base+'tracking.json');if(!r.ok)throw Error('No validation report was saved for this build.');const data=await r.json();if(trackingKey!==key)return;
+    const scored=data.settings;
+    $('trackingSummary').style.whiteSpace='pre-line';
+    $('trackingSummary').textContent=data.lines.join('\n');
+    for(const group of data.tables){
+      const title=document.createElement('h3'),wrap=document.createElement('div'),table=document.createElement('table');
+      title.textContent=group.title;
+      wrap.style.cssText='max-height:28rem;overflow:auto';
+      table.style.cssText='width:100%;font-variant-numeric:tabular-nums';
+      const head=table.createTHead(),body=table.createTBody();
+      function row(parent,values,tag){
+        const tr=parent.insertRow();
+        for(const value of values){
+          const cell=document.createElement(tag);cell.textContent=value;
+          cell.style.cssText='text-align:left;padding:5px 8px;white-space:nowrap';
+          if(tag==='th')cell.style.cssText+=';position:sticky;top:0;background:#233041;color:white';
+          tr.append(cell);
+        }
+      }
+      row(head,group.columns,'th');
+      for(const values of group.rows)row(body,values,'td');
+      wrap.append(table);$('trackingTable').append(title,wrap);
+    }
+    $('trackingText').href=base+'result.txt';$('trackingText').hidden=false;
+    $('trackingDownload').href=base+'build.json';$('trackingDownload').hidden=false;
+    if(j.comparison){
+      const picker=$('listenSetting');
+      picker.replaceChildren(...(data.bank_bytes?scored:[]).map(r=>new Option(r.positions.map((p,i)=>`${j.knobs[i]} ${p}%`).join(' · '),r.setting)));
+      picker.hidden=picker.options.length<2;
+      picker.onchange=()=>{
+        const url=base+'validation.wav?setting='+(picker.value||'1');
+        $('trackingPedal').src=url+'&channel=pedal';$('trackingModel').src=url+'&channel=model';
+        $('comparison').href=url;
+      };
+      picker.onchange();$('trackingAudio').hidden=false;
+    }
+  }catch(e){if(trackingKey===key)$('trackingSummary').textContent=e.message;}
+}
+async function refresh(){if(current)show(await request('/'+current.id));}
+function act(fn){return async()=>{try{await fn();}catch(e){$('status').textContent=e.message;}};}
+$('start').onclick=act(async()=>{const {frequencies,settings,...plan}=measurementPlan();show(await request('/session',{...plan,pedal:$('pedal').value,simulated:$('simulated').checked,duration:number('duration'),tail:number('tail'),calibration:$('calibration').value}));await list();});
+const openSaved=act(async()=>{if(!$('saved').value)return;show(await request('/session',{resume:$('saved').value}));});
+$('resume').onclick=$('saved').onchange=openSaved;$('reloadSessions').onclick=act(list);$('calibration').onchange=buildState;
+for(const [button,kind,select] of [['browseSession','session','saved'],['browseLoopback','loopback','calibration']])$(button).onclick=act(async()=>{
+  if(current?.busy)throw Error('Wait for the current profiler operation to finish.');
+  $('browseSession').disabled=$('browseLoopback').disabled=true;
+  try{
+    const {id}=await request('/browse/'+kind,{});if(!id)return;
+    await list();$(select).value=id;
+    if(kind==='session')await openSaved();else buildState();
+  }finally{$('browseSession').disabled=$('browseLoopback').disabled=false;}
+});
+$('fit').insertAdjacentHTML('afterend', '<span id="fitEpochBox"><label>Epochs <input id="fitEpochs" type="number" min="1" max="100" step="1" placeholder="Auto" aria-describedby="epochHelp"></label><small id="epochHelp">1–100 per knob setting. Blank keeps the original step budget.</small></span><span id="fitBudgetBox" hidden><label>Fit evaluations <input id="fitBudget" type="number" min="1" max="1000" step="1" value="65" aria-describedby="budgetHelp"></label><small id="budgetHelp">1–1,000 per solver candidate. Staged fit does not use epochs.</small></span>');
+$('fit').prepend(new Option('Optimized feedback 3× (overdrive)','feedback3'));
+$('fit').prepend(new Option('Auto drive · Feedback / Cascade','auto_drive'));
+$('fit').firstElementChild.disabled=true;
+$('fit').insertAdjacentHTML('afterend','<small id="feedbackHelp" hidden>Fixed sound · 96 kHz · TS808-based starting point. Fits your recordings and checks the optimized C model before building. Requires Visual Studio C++ x64 tools.</small>');
+$('fit').onchange=()=>{
+  const staged=$('fit').value==='staged',auto=$('fit').value==='auto_drive',feedback=auto||$('fit').value==='feedback3';
+  if(!$('fit').querySelector('[value="auto_drive"]').disabled)$('feedbackHelp').textContent=auto?'Compares feedback and cascade on separate tuning recordings. If both exceed 1%, it also learns clipping curves and their response to changes in level. Only the winner runs on the board. Requires Visual Studio C++ x64 tools.':'Fits from a TS808 feedback starting point. Requires Visual Studio C++ x64 tools.';
+  $('fitEpochBox').hidden=staged||feedback;$('fitBudgetBox').hidden=!staged;$('feedbackHelp').hidden=!feedback;
+};
+$('fit').parentElement.insertAdjacentHTML('afterend', '<div id="trainingProgress" hidden><label>Model training progress<progress id="trainingBar" style="width:100%;accent-color:var(--accent)"></progress></label><p id="trainingDetails" class="captureLines" role="status"></p></div>');
+for(const action of ['record','cancel','build'])$(action).onclick=act(async()=>{
+  const data={confirmed:$('confirmed').checked};
+  if(action==='build'){
+    const staged=$('fit').value==='staged', field=$(staged?'fitBudget':'fitEpochs');
+    if(staged&&current.mode!=='fixed')throw Error('Staged fit requires Fixed sound.');
+    const auto_drive=$('fit').value==='auto_drive',feedback3=auto_drive||$('fit').value==='feedback3';
+    if(!feedback3&&!field.checkValidity())throw Error(staged?'Use 1–1,000 whole fit evaluations.':'Use 1–100 whole epochs.');
+    Object.assign(data,{calibration:$('calibration').value,balanced:$('fit').value==='balanced',staged,feedback3,auto_drive});
+    if(!feedback3&&field.value!=='')data[staged?'fit_budget':'epochs']=Number(field.value);
+  }
+  show(await request('/'+current.id+'/'+action,data));if(action==='record')$('confirmed').checked=false;
+});
+$('takes').onchange=$('channel').onchange=take;
+$('report').onclick=act(async()=>{const m=await (await fetch('/api/profiler/'+current.id+'/take/session.json')).json();const rows=m.takes.filter(t=>t.diagnostics?.gain_db!==undefined && t.diagnostics.gain_db!==null);const c=$('plot');c.hidden=!rows.length;$('metrics').textContent=rows.length?`${rows.length} stepped-response points (first setting shown). Axes: frequency left to right, drive low to high bottom to top. Brighter means more measured gain.`:'No stepped-tone data. Select a measurement matrix when creating a session.';if(!rows.length)return;
+const cells=rows.filter(t=>t.setting===rows[0].setting);const fs=[...new Set(cells.map(t=>t.frequency_hz))].sort((a,b)=>a-b),ds=[...new Set(cells.map(t=>t.drive_dbfs))].sort((a,b)=>a-b);c.width=900;c.height=215;const g=c.getContext('2d'),lo=Math.min(...cells.map(t=>t.diagnostics.gain_db)),hi=Math.max(...cells.map(t=>t.diagnostics.gain_db));for(const t of cells){const p=(t.diagnostics.gain_db-lo)/Math.max(.01,hi-lo);g.fillStyle=`hsl(165 60% ${20+55*p}%)`;g.fillRect(fs.indexOf(t.frequency_hz)*c.width/fs.length,(ds.length-1-ds.indexOf(t.drive_dbfs))*c.height/ds.length,c.width/fs.length+1,c.height/ds.length+1);} });
+preview();list().catch(e=>{$('status').textContent=e.message;});
+</script></html>

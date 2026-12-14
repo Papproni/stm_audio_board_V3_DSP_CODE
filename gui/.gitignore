@@ -1,0 +1,6 @@
+# Local captures, generated firmware and preset backups
+/profiler/Output/
+/saves/
+__pycache__/
+*.py[cod]
+.pytest_cache/

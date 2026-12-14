@@ -1,0 +1,164 @@
+/* Single-rate cascaded drive with four feedback time constants. */
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+#ifdef SAB_FIT_HOST
+#include "fit.h"
+#else
+#include "SAB_capture.h"
+#include "SAB_fx_block.h"
+#ifndef SAB_FX_MANAGER_RATE_ONLY
+#define SAB_FX_MANAGER_RATE_ONLY
+#endif
+#include "SAB_fx_manager.h"
+#include "SAB_generated_profile.h"
+#if SAB_EFFECT_SAMPLE_RATE_HZ != 96000U
+#error This Capture is calibrated for 96 kHz only.
+#endif
+
+#endif
+static inline float sat(float x) {
+    float a = fminf(2047.999f, fabsf(x)*256.0f);
+    unsigned n = (unsigned)a;
+    return copysignf(sab_cascade_lut[n] + (a-n)*(sab_cascade_lut[n+1]-sab_cascade_lut[n]), x);
+}
+
+#ifdef SAB_LEARNED_CURVES
+/* Dyadic knots 0, 1/8, 1/4, ... 16. One index shared by four curves. */
+typedef struct { unsigned side, index; float fraction; } CurvePoint;
+static inline CurvePoint point(float x) {
+    float a = fminf(16.0f,fabsf(x));
+    uint32_t bits;
+    memcpy(&bits,&a,sizeof(bits));
+    unsigned exponent = bits >> 23;
+    unsigned n = exponent < 124 ? 0 : (exponent >= 131 ? 7 : exponent-123);
+    static const float inv[8] = {8,8,4,2,1,.5f,.25f,.125f};
+    CurvePoint pos = {x<0, n, a*inv[n]-(n!=0)};
+    return pos;
+}
+static inline float shape(unsigned row, CurvePoint pos) {
+    const float *y = &curves[row+pos.side][pos.index];
+    return y[0]+pos.fraction*(y[1]-y[0]);
+}
+static inline float shelf_pair(float v, float *m, const float *r) {
+    m[0] += r[1]*(v-m[0]);
+    v += r[0]*m[0];
+    m[1] += r[3]*(v-m[1]);
+    return v+r[2]*m[1];
+}
+#endif
+
+static void cascade_block(Feedback3State *s, float *x, unsigned count) {
+    const float *p = drive_params;
+    float *z = s->up, *f = s->low;
+#ifdef SAB_LEARNED_CURVES
+    float *m = s->up+18; /* Six shelves, two envelopes, previous feedback. */
+    const float *r = motion;
+    const float zero = sat(p[8])+shape(0,point(8*p[8]));
+#endif
+    for (unsigned i=0; i<count; ++i) {
+        float v = x[i];
+        for (unsigned j=0; j<9; ++j) {
+            if (j==1) {
+#ifdef SAB_LEARNED_CURVES
+                v = shelf_pair(v,m,r+7);
+                float q = v*p[7]+p[8]+f[0]*p[9];
+                float w = sat(q)+shape(0,point(8*q))-zero;
+#else
+                float w = sat(v*p[7]+p[8]+f[0]*p[9])-sat(p[8]);
+#endif
+                f[0] += p[10]*(w-f[0]);
+                v = w/p[7];
+            } else if (j==4) {
+#ifdef SAB_LEARNED_CURVES
+                v = shelf_pair(v,m+2,r+11);
+#endif
+                float t = v*p[0]+p[1]+f[1]*p[4]+p[12]*f[3]+p[14]*f[4]+p[16]*f[5]+p[18]*f[6];
+#ifdef SAB_LEARNED_CURVES
+                float amp = fabsf(v*p[0]);
+                amp /= 1.0f+amp;
+                m[6] += .04f*(amp-m[6]);
+                m[7] += .001f*(amp-m[7]);
+                t = t*(1+r[0]*m[6]+r[1]*m[7])+r[2]*m[6]+r[3]*m[7]+r[4]*m[8];
+                CurvePoint pos = point(t-p[1]);
+                float w = sat(t)-sat(p[1])+shape(8,pos);
+                m[8] = w;
+#else
+                float w = sat(t)-sat(p[1]);
+#endif
+                f[1] += p[5]*(w-f[1]);
+                v = w+p[2]*(sat(.08f*t)-sat(.08f*p[1]))+p[3]*(t-p[1]);
+#ifdef SAB_LEARNED_CURVES
+                v += shape(2,pos)+m[6]*(shape(4,pos)+r[5])+m[7]*(shape(6,pos)+r[6]);
+#endif
+                f[2] += p[11]*(v-f[2]);
+                v = f[2];
+                f[3] += p[13]*(v-f[3]);
+                f[4] += p[15]*(v-f[4]);
+                f[5] += p[17]*(w-f[5]);
+                f[6] += p[19]*(v-f[6]);
+                v += p[20]*f[3]+p[21]*f[4]+p[22]*f[5]+p[23]*f[6];
+            }
+            const float *a = sections[j];
+            float y = a[0]*v+z[2*j];
+            z[2*j] = a[1]*v-a[3]*y+z[2*j+1];
+            z[2*j+1] = a[2]*v-a[4]*y;
+            v = y;
+        }
+#ifdef SAB_LEARNED_CURVES
+        v = shelf_pair(v,m+4,r+15);
+#endif
+        x[i] = v*p[6];
+    }
+}
+
+#ifdef SAB_FIT_HOST
+__declspec(dllexport) void render(float *x, int n, float *aux) {
+    Feedback3State s = {0};
+    for (int i=0; i<n; i+=64) cascade_block(&s,x+i,n-i<64?n-i:64);
+}
+#else
+#define PRE_SLOT 1U
+void SAB_capture_init(SAB_capture_tst *self) {
+    strcpy(self->intercom_fx_data.name, "Capture");
+    self->intercom_fx_data.color[0] = 45;
+    self->intercom_fx_data.color[1] = 190;
+    self->intercom_fx_data.color[2] = 185;
+    self->intercom_fx_data.fx_state_en = FX_STATE_OFF;
+    add_parameter(&self->intercom_parameters_aun[0], "LEVL", PARAM_TYPE_POT, 128);
+    add_parameter(&self->intercom_parameters_aun[PRE_SLOT], "PRE", PARAM_TYPE_POT, 128);
+    for (unsigned i = PRE_SLOT+1; i < NUM_OF_MAX_PARAMS; ++i)
+        add_parameter(&self->intercom_parameters_aun[i], "NONE", PARAM_TYPE_UNUSED, 0);
+    memset(&self->model, 0, sizeof(self->model));
+    self->level = self->pre_gain = 1.0f;
+}
+
+void SAB_capture_process_block(void *state, const float *input, float *output, unsigned count) {
+    SAB_capture_tst *self = state;
+    if (!count)
+        return;
+    const float pre = SAB_capture_pre_target(self->intercom_parameters_aun[PRE_SLOT].value_u8);
+    const float level = self->intercom_parameters_aun[0].value_u8 * (1.0f / 128.0f);
+    for (unsigned i = 0; i < count; ++i) {
+        float x = input[i];
+        uint32_t bits;
+        memcpy(&bits, &x, sizeof(bits));
+        if ((bits & 0x7FFFFFFFU) >= 0x7F800000U)
+            x = 0.0f;
+        self->pre_gain += (pre - self->pre_gain) * 0.001301236f;
+        output[i] = self->pre_gain * fminf(1.0f, fmaxf(-1.0f, x));
+    }
+    cascade_block(&self->model, output, count);
+    for (unsigned i = 0; i < count; ++i) {
+        self->level += (level - self->level) * 0.001301236f;
+        const float y = self->level * output[i];
+        output[i] = fminf(0.99999994f, fmaxf(-1.0f, y));
+    }
+}
+
+float SAB_capture_process(SAB_capture_tst *self, float x) {
+    return SAB_fx_process_pcm_sample(self, SAB_capture_process_block, x, SAB_FX_UNIT);
+}
+
+void SAB_capture_delete(SAB_capture_tst *self) { (void)self; }
+#endif

@@ -1,0 +1,59 @@
+/* Generated after the shared coefficients. Blend only when a control changes.
+ * First-order poles remain stable under convex interpolation. No history reset. */
+_Static_assert(SAB_F3_AXES + 2U <= NUM_OF_MAX_PARAMS, "Capture control slots");
+static void feedback_controls(SAB_capture_tst *self, unsigned count, int init) {
+    Feedback3State *s = &self->model;
+    int changed = init;
+    for (unsigned k=0; k<SAB_F3_AXES; ++k) {
+        uint8_t value = self->intercom_parameters_aun[k+1].value_u8;
+        changed |= value != s->raw[k];
+        s->raw[k] = value;
+    }
+    if (init) {
+        memcpy(s->coeff,sos,sizeof(s->coeff));
+        memcpy(s->gain,constants,sizeof(s->gain));
+    }
+    if (changed) {
+        unsigned offset = 0, stride = 1, step[SAB_F3_AXES];
+        float fraction[SAB_F3_AXES];
+        for (unsigned j=SAB_F3_AXES; j; --j) {
+            unsigned k=j-1, n=knob_sizes[k], hi=1;
+            const uint8_t *axis=knob_axis[k];
+            float v=fminf(axis[n-1],fmaxf(axis[0],s->raw[k]));
+            while (hi+1<n && v>axis[hi]) ++hi;
+            fraction[k]=(v-axis[hi-1])/(axis[hi]-axis[hi-1]);
+            offset+=(hi-1)*stride;
+            step[k]=stride;
+            stride*=n;
+        }
+        memset(s->target,0,sizeof(s->target));
+        for (unsigned corner=0; corner<(1U<<SAB_F3_AXES); ++corner) {
+            unsigned index=offset;
+            float w=1.0f;
+            for (unsigned k=0; k<SAB_F3_AXES; ++k) {
+                if (corner & (1U<<k)) { index+=step[k]; w*=fraction[k]; }
+                else w*=1.0f-fraction[k];
+            }
+            if (w==0.0f) continue;
+            const float *row=sab_feedback3_bank[knob_cells[index]];
+            for (unsigned i=0;i<36;++i) s->target[i]+=w*row[i];
+        }
+        s->remaining=init ? 0U : 768U; /* 8 ms at 96 kHz */
+    } else if (!s->remaining) return;
+    if (count>=s->remaining) {
+        memcpy(s->current,s->target,sizeof(s->current));
+        s->remaining=0;
+    } else {
+        float w=(float)count/s->remaining;
+        for (unsigned i=0;i<36;++i) s->current[i]+=w*(s->target[i]-s->current[i]);
+        s->remaining-=count;
+    }
+    const float *a=s->current;
+    s->gain[0]=a[0]; s->gain[1]=a[1]; s->gain[4]=a[2];
+    for (unsigned i=0;i<3;++i) {
+        float *row=s->coeff[2*i];
+        row[0]=a[3+3*i]; row[1]=a[4+3*i]; row[4]=a[5+3*i];
+    }
+    for (unsigned i=0;i<24;++i)
+        s->correction[knob_mask[i]/14][knob_mask[i]%14]=a[12+i];
+}
