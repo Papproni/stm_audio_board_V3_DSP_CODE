@@ -47,8 +47,7 @@ void SAB_capture_init(SAB_capture_tst *self)
     self->intercom_fx_data.fx_state_en = FX_STATE_OFF;
     add_parameter(&self->intercom_parameters_aun[0], "LEVL", PARAM_TYPE_POT, 128);
     add_parameter(&self->intercom_parameters_aun[1], "PRE", PARAM_TYPE_POT, 128);
-    for (unsigned i = 2U; i < NUM_OF_MAX_PARAMS; ++i)
-        add_parameter(&self->intercom_parameters_aun[i], "NONE", PARAM_TYPE_UNUSED, 0);
+    SAB_capture_eq_init(self, 2U);
     for (unsigned i = 0U; i < SAB_CAPTURE_PRE_STAGES; ++i)
         capture_init_filter(&self->pre[i], pre_sos[i]);
     for (unsigned i = 0U; i < SAB_CAPTURE_POST_STAGES; ++i)
@@ -84,6 +83,7 @@ void SAB_capture_process_block(void *state, const float *input, float *output, u
         output[i] = SAB_tanh_lookup(CAPTURE_DRIVE * output[i] + CAPTURE_BIAS) - center;
     for (unsigned i = 0U; i < SAB_CAPTURE_POST_STAGES; ++i)
         SAB_biquad_process_block(&self->post[i], output, output, count);
+    SAB_capture_eq_block(self, output, count);
     float level = self->level;
     for (unsigned i = 0U; i < count; ++i) {
         level += (target - level) * self->level_slew;

@@ -572,6 +572,18 @@ static inline void SAB_load_current_config_with_defaults(SAB_fx_manager_tst* sel
                  self->fx_instances[i]->intercom_parameters_aun[j].value_u8 = self->current_preset_config_st.fx_params_value[i][j];
              }
          }
+#ifdef SAB_CAPTURE_POST_EQ
+         /* Pre-EQ firmware stored zeros in all four unused slots. */
+         if (self->fx_types_chain[i] == CAPTURE) {
+             SAB_capture_tst *capture = (SAB_capture_tst *)self->fx_instances[i];
+             unsigned first = capture->eq_first;
+             uint8_t *saved = self->current_preset_config_st.fx_params_value[i];
+             if (!(saved[first] | saved[first+1] | saved[first+2] | saved[first+3])) {
+                 for (unsigned k = first; k < first+4; ++k)
+                     capture->intercom_parameters_aun[k].value_u8 = saved[k] = 128;
+             }
+         }
+#endif
          if (self->fx_types_chain[i]==IMRE && self->fx_instances[i]->init!=NULL) {
              SAB_step_response_restore_parameters((SAB_step_response_tst*)self->fx_instances[i]);
              for (int j=2;j<8;++j)
